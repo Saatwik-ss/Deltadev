@@ -4,6 +4,17 @@
 [hidden] {
   display: none !important;
 }
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
 :root {
   color-scheme: dark;
   --bg: #090d14;
@@ -174,23 +185,54 @@ dialog,
 #lower {
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 .pad {
   padding: 0 15px;
   min-height: 52px;
 }
 #watch .pad {
-  padding-right: 7px;
+  padding-right: 10px;
 }
-#add {
-  font-size: 20px;
-}
-.search {
+#search {
+  font-size: 12px;
+  padding: 6px 9px;
+  min-height: 28px;
   border: 1px solid #303c50;
-  border-radius: 6px;
-  margin: 0 14px 14px;
   background: #0e141c;
+  color: var(--fg);
+  gap: 5px;
+}
+.filterBox {
+  padding: 0 12px 8px;
+}
+#filter {
   font-size: 13px;
+  padding: 7px 10px;
+}
+.scopes {
+  display: flex;
+  gap: 4px;
+  padding: 0 12px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+.scopes::-webkit-scrollbar {
+  display: none;
+}
+.scopes button {
+  font-size: 11px;
+  padding: 5px 8px;
+  min-height: 26px;
+  background: #151d29;
+  border: 1px solid transparent;
+  flex-shrink: 0;
+}
+.scopes button.on {
+  background: #203758;
+  color: var(--blue);
+  border-color: #355a93;
 }
 kbd {
   font-size: 11px;
@@ -211,15 +253,30 @@ th {
   scrollbar-width: thin;
   scrollbar-color: #364359 transparent;
 }
+#list {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.vspacer {
+  pointer-events: none;
+  flex-shrink: 0;
+}
+.emptyList {
+  padding: 18px 14px;
+  text-align: center;
+}
 .ticker {
   width: 100%;
+  height: 60px;
+  flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24% 30%;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(68px, auto);
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   text-align: left;
   border-bottom: 1px solid #202735;
-  padding: 12px;
+  padding: 10px 12px;
   border-radius: 0;
   color: var(--fg);
   border-left: 2px solid transparent;
@@ -595,27 +652,37 @@ form label {
   #lower {
     height: 270px;
   }
-  #watch .cap,
-  #watch .pad {
+  #watch .cap {
     display: none;
   }
+  #watch .pad {
+    min-height: 40px;
+    padding: 4px 10px 6px;
+  }
   #watch {
-    padding: 8px 0 0;
+    padding: 4px 0 0;
+  }
+  .filterBox,
+  .scopes {
+    padding: 0 10px 6px;
   }
   #list {
     display: flex;
     overflow: auto;
   }
-  .search {
-    margin: 0 10px 6px;
-  }
   .ticker {
     display: flex;
+    height: auto;
     min-width: 165px;
+    max-width: 210px;
     justify-content: space-between;
     border-left: none;
     border-bottom: 2px solid transparent;
     padding: 9px;
+  }
+  .ticker > span:first-child {
+    min-width: 0;
+    flex: 1;
   }
   .ticker.active {
     border-bottom-color: #4d8fff;

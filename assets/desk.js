@@ -35,11 +35,25 @@ const ist = (t) =>
   new Date(t).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" })
 const money = (n) => "₹" + fmt(n)
 let user = {},
-  watch = [],
+  catalog = {},
+  bySymbol = new Map(),
+  extra = [],
+  filtered = [],
+  scope = "all",
+  query = "",
   selected,
   prices = {},
+  quotedAt = {},
   bars = [],
   timer,
+  scrollTimer,
+  renderRaf = 0,
+  renderedKey = "",
+  renderedRange = [-1, -1],
+  mobileLimit = 60,
+  lastQuoteAt = 0,
+  quoteBusy = false,
+  rateLimitedUntil = 0,
   frame = "5m",
   tab = "depth",
   view = "market",
@@ -52,6 +66,8 @@ let user = {},
   received = 0,
   mark = {},
   busy = false
+const ROW_H = 60
+const OVERSCAN = 8
 const connected = () => user.connected === true
 const live = () =>
   connected() && armed && Date.parse(user.armedUntil) > Date.now()
@@ -232,38 +248,223 @@ function spark(points, c) {
     '" stroke="currentColor" fill="none" stroke-width="1.5"/></svg>'
   )
 }
-function renderWatch() {
-  $("count").textContent = watch.length
-  $("list").innerHTML = watch
-    .map((s, i) => {
-      const q = prices[s.symbol],
-        c = color(q?.pct)
-      return (
-        '<button data-index="' +
-        i +
-        '" class="ticker ' +
-        (selected.symbol === s.symbol ? "active" : "") +
-        '"><span><b>' +
-        safe(title(s.symbol)) +
-        "</b><em>" +
-        safe(s.venue + " · " + s.kind) +
-        "</em></span><span>" +
-        spark(q?.spark, c) +
-        "</span><span><b>" +
-        fmt(q?.price) +
-        '</b><em class="' +
-        c +
-        '">' +
-        (q?.pct != null ? signed(q.pct) + "%" : "—") +
-        "</em></span></button>"
+function indexItem(s) {
+  const item = {
+    ...s,
+    _title: title(s.symbol).toUpperCase(),
+    _sym: s.symbol.toUpperCase(),
+    _name: (s.name || "").toUpperCase(),
+    _ticker: (s.ticker || "").toUpperCase(),
+  }
+  bySymbol.set(item.symbol, item)
+  return item
+}
+function normalizeItems(items) {
+  return items.map(indexItem)
+}
+function scopeItems() {
+  return catalog[scope] || []
+}
+function applyFilter() {
+  const base = scopeItems()
+  const seen = new Set(base.map((x) => x.symbol))
+  const combined = extra.filter((x) => !seen.has(x.symbol)).concat(base)
+  const q = query.trim().toUpperCase()
+  if (!q) {
+    filtered = combined
+  } else {
+    const tokens = q.split(/\s+/).filter(Boolean)
+    const scored = []
+    for (const s of combined) {
+      if (
+        !tokens.every(
+          (t) =>
+            s._sym.includes(t) ||
+            s._name.includes(t) ||
+            s._ticker.includes(t),
+        )
       )
-    })
-    .join("")
+        continue
+      let rank = 4
+      if (s._ticker === q || s._title === q) rank = 0
+      else if (s._ticker.startsWith(q) || s._title.startsWith(q)) rank = 1
+      else if (s._name.startsWith(q) || s._name.includes(" " + q)) rank = 2
+      else if (s._sym.includes(":" + q)) rank = 3
+      scored.push([rank, s])
+    }
+    scored.sort((a, b) => a[0] - b[0])
+    filtered = scored.map((x) => x[1])
+  }
+  mobileLimit = 60
+  $("count").textContent = q
+    ? filtered.length.toLocaleString("en-IN") +
+      " / " +
+      base.length.toLocaleString("en-IN")
+    : base.length.toLocaleString("en-IN")
+  renderedKey = ""
+  renderedRange = [-1, -1]
+}
+function rowMeta(s) {
+  const tag =
+    s.asset && s.asset !== "STOCK" && s.asset !== "CASH"
+      ? " · " + s.asset
+      : ""
+  return s.venue + tag + (s.name ? " · " + s.name : "")
+}
+function renderRow(s) {
+  const q = prices[s.symbol],
+    c = color(q?.pct)
+  return (
+    '<button type="button" data-symbol="' +
+    safe(s.symbol) +
+    '" title="' +
+    safe(s.symbol + (s.name ? " — " + s.name : "")) +
+    '" class="ticker' +
+    (selected?.symbol === s.symbol ? " active" : "") +
+    '"><span><b>' +
+    safe(title(s.symbol)) +
+    "</b><em>" +
+    safe(rowMeta(s)) +
+    "</em></span><span>" +
+    spark(q?.spark, c) +
+    "</span><span><b>" +
+    fmt(q?.price) +
+    '</b><em class="' +
+    c +
+    '">' +
+    (q?.pct != null ? signed(q.pct) + "%" : "—") +
+    "</em></span></button>"
+  )
+}
+function patchVisibleQuotes() {
+  const list = $("list")
+  for (const btn of list.querySelectorAll("button.ticker")) {
+    const sym = btn.dataset.symbol
+    const q = prices[sym],
+      c = color(q?.pct)
+    btn.classList.toggle("active", selected?.symbol === sym)
+    const spans = btn.children
+    if (spans.length < 3) continue
+    spans[1].innerHTML = spark(q?.spark, c)
+    spans[2].innerHTML =
+      "<b>" +
+      fmt(q?.price) +
+      '</b><em class="' +
+      c +
+      '">' +
+      (q?.pct != null ? signed(q.pct) + "%" : "—") +
+      "</em>"
+  }
+}
+function visibleRange() {
+  const list = $("list")
+  const total = filtered.length
+  if (!total) return [0, 0, false]
+  const horizontal = getComputedStyle(list).display === "flex"
+  if (horizontal) return [0, Math.min(total, mobileLimit), true]
+  const h = list.clientHeight || 600
+  const visStart = Math.floor(list.scrollTop / ROW_H)
+  const visCount = Math.ceil(h / ROW_H)
+  return [
+    Math.max(0, visStart - OVERSCAN),
+    Math.min(total, visStart + visCount + OVERSCAN),
+    false,
+  ]
+}
+function makeSpacer(height) {
+  const div = document.createElement("div")
+  div.className = "vspacer"
+  div.style.height = height + "px"
+  return div
+}
+function renderWatch() {
+  const list = $("list")
+  const total = filtered.length
+  if (!total) {
+    renderedKey = ""
+    renderedRange = [-1, -1]
+    list.innerHTML = '<p class="emptyList">No matching instruments.</p>'
+    return
+  }
+  const [start, end, horizontal] = visibleRange()
+  const key =
+    scope + "|" + query + "|" + total + "|" + (horizontal ? "h" : "v")
+  if (
+    key === renderedKey &&
+    start === renderedRange[0] &&
+    end === renderedRange[1]
+  ) {
+    patchVisibleQuotes()
+    return
+  }
+  const focusedSym =
+    document.activeElement?.closest?.("#list button.ticker")?.dataset?.symbol
+  renderedKey = key
+  renderedRange = [start, end]
+  const slice = filtered.slice(start, end)
+  list.innerHTML = slice.map(renderRow).join("")
+  if (!horizontal) {
+    const top = start * ROW_H
+    const bottom = (total - end) * ROW_H
+    if (top) list.prepend(makeSpacer(top))
+    if (bottom) list.append(makeSpacer(bottom))
+  }
+  if (focusedSym) {
+    const match = list.querySelector(
+      'button.ticker[data-symbol="' + CSS.escape(focusedSym) + '"]',
+    )
+    if (match && match !== document.activeElement)
+      match.focus({ preventScroll: true })
+  }
 }
 $("list").onclick = (e) => {
-  const btn = e.target.closest("button")
-  if (btn) choose(watch[btn.dataset.index])
+  const btn = e.target.closest("button.ticker")
+  if (!btn) return
+  const item = bySymbol.get(btn.dataset.symbol)
+  if (item) choose(item)
 }
+$("list").onkeydown = (e) => {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+  const btn = e.target.closest("button.ticker")
+  if (!btn) return
+  const idx = filtered.findIndex((x) => x.symbol === btn.dataset.symbol)
+  if (idx < 0) return
+  const nextIdx = e.key === "ArrowDown" ? idx + 1 : idx - 1
+  if (nextIdx < 0 || nextIdx >= filtered.length) return
+  e.preventDefault()
+  const list = $("list")
+  if (getComputedStyle(list).display !== "flex") {
+    const top = nextIdx * ROW_H
+    if (top < list.scrollTop) list.scrollTop = top
+    else if (top + ROW_H > list.scrollTop + list.clientHeight)
+      list.scrollTop = top + ROW_H - list.clientHeight
+    renderWatch()
+  }
+  const nextSym = filtered[nextIdx].symbol
+  list
+    .querySelector('button.ticker[data-symbol="' + CSS.escape(nextSym) + '"]')
+    ?.focus()
+}
+$("list").addEventListener(
+  "scroll",
+  () => {
+    const list = $("list")
+    if (
+      getComputedStyle(list).display === "flex" &&
+      mobileLimit < filtered.length &&
+      list.scrollLeft + list.clientWidth >= list.scrollWidth - 220
+    ) {
+      mobileLimit += 60
+    }
+    if (!renderRaf)
+      renderRaf = requestAnimationFrame(() => {
+        renderRaf = 0
+        renderWatch()
+      })
+    scheduleScrollQuotes(280)
+  },
+  { passive: true },
+)
 function update() {
   const q = prices[selected.symbol]
   $("symbol").textContent = title(selected.symbol)
@@ -313,9 +514,16 @@ function side(buy) {
 $("buy").onclick = () => side(true)
 $("sell").onclick = () => side(false)
 function choose(s) {
-  selected = s
-  if (!watch.find((x) => x.symbol === s.symbol))
-    watch = [s, ...watch.slice(0, 19)]
+  if (!s) return
+  const item = s._sym ? s : indexItem(s)
+  selected = item
+  if (
+    !scopeItems().some((x) => x.symbol === item.symbol) &&
+    !extra.some((x) => x.symbol === item.symbol)
+  ) {
+    extra = [item, ...extra.slice(0, 19)]
+    applyFilter()
+  }
   $("limit").value = ""
   $("quantity").value = 1
   side(true)
@@ -391,11 +599,40 @@ function search() {
   $("query").focus()
   run()
 }
-$("add").onclick = $("search").onclick = search
+$("search").onclick = search
+$("filter").oninput = () => {
+  query = $("filter").value
+  applyFilter()
+  $("list").scrollTop = 0
+  renderWatch()
+  scheduleScrollQuotes(240)
+}
+$("filter").onkeydown = (e) => {
+  if (e.key === "Enter" && filtered.length) {
+    e.preventDefault()
+    choose(filtered[0])
+  } else if (e.key === "ArrowDown" && filtered.length) {
+    e.preventDefault()
+    $("list").querySelector("button.ticker")?.focus()
+  } else if (e.key === "Escape" && query) {
+    e.preventDefault()
+    $("filter").value = ""
+    query = ""
+    applyFilter()
+    $("list").scrollTop = 0
+    renderWatch()
+    scheduleScrollQuotes(200)
+  }
+}
+$("scopes").onclick = (e) => {
+  const b = e.target.closest("button[data-scope]")
+  if (b) switchScope(b.dataset.scope)
+}
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && e.target.tagName !== "INPUT" && !$("dialog").open) {
     e.preventDefault()
-    search()
+    $("filter").focus()
+    $("filter").select()
   }
 })
 function table(head, rows) {
@@ -470,6 +707,114 @@ function showChain(d) {
     }
   }
 }
+function visibleBatch(onlyStale = false) {
+  const list = $("list")
+  const total = filtered.length
+  const horizontal = getComputedStyle(list).display === "flex"
+  let visStart = 0
+  let visEnd = Math.min(total, 49)
+  if (!horizontal) {
+    const h = list.clientHeight || 600
+    visStart = Math.max(0, Math.floor(list.scrollTop / ROW_H) - 2)
+    visEnd = Math.min(total, visStart + Math.ceil(h / ROW_H) + 8)
+  }
+  const nowMs = Date.now()
+  const out = []
+  const seen = new Set()
+  const add = (sym) => {
+    if (!sym || seen.has(sym) || out.length >= 50) return
+    if (onlyStale && nowMs - (quotedAt[sym] || 0) <= 15000) return
+    seen.add(sym)
+    out.push(sym)
+  }
+  if (!onlyStale && selected) add(selected.symbol)
+  for (const s of filtered.slice(visStart, visEnd)) add(s.symbol)
+  if (onlyStale && selected) add(selected.symbol)
+  return out
+}
+function applyQuotesPayload(q, requested) {
+  const nowMs = Date.now()
+  for (const sym of requested) quotedAt[sym] = nowMs
+  for (const [key, x] of Object.entries(q.quotes || {})) {
+    const prev = prices[key]?.spark || []
+    x.spark = x.price != null ? [...prev, x.price].slice(-50) : prev
+    if (x.price > 0) mark[key] = x.price
+    prices[key] = x
+  }
+  received = Date.parse(q.received)
+  $("feed").textContent =
+    "FYERS · Received " +
+    ist(q.received) +
+    " IST · REST quotes" +
+    (prices[selected.symbol] ? "" : " · Selected quote unavailable")
+}
+function scheduleScrollQuotes(delay = 280) {
+  clearTimeout(scrollTimer)
+  if (!connected() || view !== "market") return
+  scrollTimer = setTimeout(async () => {
+    if (!connected() || view !== "market") return
+    const nowMs = Date.now()
+    if (nowMs < rateLimitedUntil) return
+    const wait = Math.max(0, 900 - (nowMs - lastQuoteAt))
+    if (quoteBusy || wait > 0) {
+      scheduleScrollQuotes(Math.max(wait, 300))
+      return
+    }
+    const batch = visibleBatch(true)
+    if (!batch.length) return
+    quoteBusy = true
+    lastQuoteAt = Date.now()
+    try {
+      const q = await api(
+        "quote?" + new URLSearchParams({ symbols: batch.join(",") }),
+      )
+      applyQuotesPayload(q, batch)
+      renderWatch()
+      update()
+    } catch (err) {
+      if (
+        err.message?.includes("rate limit") ||
+        err.message?.includes("Too many")
+      ) {
+        rateLimitedUntil = Date.now() + 15000
+        notice(err.message + " Pausing live scroll refresh briefly.")
+      }
+    } finally {
+      quoteBusy = false
+    }
+  }, delay)
+}
+async function switchScope(next) {
+  if (scope === next) return
+  scope = next
+  document
+    .querySelectorAll("#scopes button")
+    .forEach((b) => b.classList.toggle("on", b.dataset.scope === scope))
+  if (!catalog[scope]) {
+    if (connected()) {
+      if (scope === "nse" && catalog.all) {
+        catalog.nse = catalog.all.filter((x) => x.venue === "NSE")
+      } else {
+        $("count").textContent = "…"
+        try {
+          const res = await api(
+            "instruments?" + new URLSearchParams({ scope }),
+          )
+          catalog[scope] = normalizeItems(res.items)
+        } catch (e) {
+          notice(e.message)
+          catalog[scope] = []
+        }
+      }
+    } else {
+      catalog[scope] = []
+    }
+  }
+  applyFilter()
+  $("list").scrollTop = 0
+  renderWatch()
+  if (connected()) scheduleScrollQuotes(120)
+}
 async function poll(id) {
   if (id !== cycle) return
   let panel = ""
@@ -477,27 +822,26 @@ async function poll(id) {
     remote = connected()
   try {
     if (remote) {
-      const q = await api(
-        "quote?" +
-          new URLSearchParams({
-            symbols: watch.map((x) => x.symbol).join(","),
-          }),
-      )
-      if (id !== cycle) return
-      for (const [key, x] of Object.entries(q.quotes)) {
-        x.spark = [...(prices[key]?.spark || []), x.price].slice(-50)
-        if (x.price > 0) mark[key] = x.price
+      if (Date.now() >= rateLimitedUntil && !quoteBusy) {
+        const batch = visibleBatch(false)
+        if (batch.length) {
+          quoteBusy = true
+          lastQuoteAt = Date.now()
+          try {
+            const q = await api(
+              "quote?" + new URLSearchParams({ symbols: batch.join(",") }),
+            )
+            if (id !== cycle) return
+            applyQuotesPayload(q, batch)
+          } finally {
+            quoteBusy = false
+          }
+        }
       }
-      prices = q.quotes
-      received = Date.parse(q.received)
-      $("feed").textContent =
-        "FYERS · Received " +
-        ist(q.received) +
-        " IST · REST quotes" +
-        (prices[s.symbol] ? "" : " · Selected quote unavailable")
     } else {
       received = Date.now()
-      prices = Object.fromEntries(watch.map((x) => [x.symbol, demo.quote(x)]))
+      const demoVisible = [...extra, ...(catalog.all || [])]
+      for (const x of demoVisible) prices[x.symbol] = demo.quote(x)
       $("feed").textContent = "Simulation · Illustrative prices and trades"
     }
     renderWatch()
@@ -596,7 +940,7 @@ async function poll(id) {
     return
   } finally {
     if (id === cycle && remote && received)
-      timer = setTimeout(() => poll(id), view === "market" ? 3200 : 6500)
+      timer = setTimeout(() => poll(id), view === "market" ? 4500 : 6500)
   }
 }
 function restart() {
@@ -840,12 +1184,20 @@ async function boot() {
     if (user.connected) {
       if (user.armedUntil) await api("disarm", {})
       account = true
-      watch = (await api("instruments")).items
+      catalog.all = normalizeItems((await api("instruments?scope=all")).items)
     } else {
+      const baseDemo = normalizeItems(demo.instruments.slice())
       demo.chain()
-      watch = demo.instruments.slice(0, 10)
+      catalog.all = baseDemo
+      catalog.nse = baseDemo.filter(
+        (x) => x.venue === "NSE" && x.kind !== "INDEX",
+      )
+      catalog.bse = baseDemo.filter((x) => x.venue === "BSE")
+      catalog.etfs = []
+      catalog.indices = baseDemo.filter((x) => x.kind === "INDEX")
     }
-    choose(watch[0])
+    applyFilter()
+    if (filtered.length) choose(filtered[0])
     if (location.search.includes("connection=failed"))
       notice(
         "FYERS authorization failed. Check your app settings and try again.",

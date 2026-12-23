@@ -215,25 +215,14 @@ def handle(request, path):
         raise Refused("Connect your FYERS account.", 401)
     limit("api", g.owner, 160)
     if path == "instruments":
-        directory = fyers.directory("NSE_CM")
-        symbols = [
-            "NSE:RELIANCE-EQ",
-            *fyers.INDEXES,
-            "NSE:HDFCBANK-EQ",
-            "NSE:INFY-EQ",
-            "NSE:TCS-EQ",
-            "NSE:ICICIBANK-EQ",
-            "NSE:SBIN-EQ",
-            "NSE:BHARTIARTL-EQ",
-            "NSE:ITC-EQ",
-        ]
-        return {"items": [directory[k] for k in symbols if k in directory]}
+        scope = data.get("scope", "all")
+        return {"items": fyers.stocks(scope), "scope": scope}
     if path == "search":
         return {
             "results": fyers.search(data.get("segment", "NSE_CM"), data.get("q", ""))
         }
     if path == "quote":
-        return fyers.quotes(auth, string(data, "symbols", 1900).split(","))
+        return fyers.quotes(auth, string(data, "symbols", 2800).split(","))
     if path == "history":
         return {
             "bars": fyers.candles(

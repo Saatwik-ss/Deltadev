@@ -16,9 +16,26 @@ from .security import Refused
 IST = ZoneInfo("Asia/Kolkata")
 HOST = "https://api-t1.fyers.in"
 INDEXES = ("NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX")
+BENCHMARKS = ("NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX", "BSE:SENSEX-INDEX")
+FEATURED = (
+    "NSE:RELIANCE-EQ",
+    "NSE:NIFTY50-INDEX",
+    "NSE:NIFTYBANK-INDEX",
+    "BSE:SENSEX-INDEX",
+    "NSE:HDFCBANK-EQ",
+    "NSE:INFY-EQ",
+    "NSE:TCS-EQ",
+    "NSE:ICICIBANK-EQ",
+    "NSE:SBIN-EQ",
+    "NSE:BHARTIARTL-EQ",
+    "NSE:ITC-EQ",
+)
+BSE_EQUITY_SERIES = ("-B", "-X", "-XT", "-M", "-MT", "-Z", "-P", "-MS", "-ZP", "-TS", "-IF", "-Y")
 SEGMENTS = ("NSE_CM", "BSE_CM", "NSE_FO")
-_lock = threading.Lock()
+SCOPES = ("all", "nse", "bse", "etfs", "indices")
+_lock = threading.RLock()
 _directory = {}
+_stocks = {}
 
 
 def now():
@@ -85,6 +102,7 @@ def parse(raw, segment, day):
         ):
             continue
         expiry = ""
+        isin = r[5].strip()
         if segment == "NSE_FO":
             expiry = datetime.fromtimestamp(int(r[8]), IST).date().isoformat()
             if expiry < day:
@@ -92,14 +110,30 @@ def parse(raw, segment, day):
             kind = "FUT" if r[16] == "XX" else r[16]
             if kind not in ("FUT", "CE", "PE"):
                 continue
+            asset = kind
+        elif r[2] == "10" or r[9].endswith("-INDEX"):
+            kind = "INDEX"
+            asset = "INDEX"
         else:
-            kind = "INDEX" if r[9].endswith("-INDEX") else "CASH"
+            kind = "CASH"
+            if segment == "NSE_CM":
+                asset = "STOCK" if r[2] == "0" else ("ETF" if r[2] == "9" else "DEBT")
+            elif r[2] == "4" or (r[2] == "50" and isin.startswith("INF") and "ETF" in r[1].upper()):
+                asset = "ETF"
+            elif r[2] == "0" or (
+                r[2] == "50" and isin.startswith("INE") and r[9].endswith(BSE_EQUITY_SERIES)
+            ):
+                asset = "STOCK"
+            else:
+                asset = "DEBT"
         yield {
             "symbol": r[9],
             "name": r[1][:95],
             "ticker": r[13],
             "venue": exchange,
             "kind": kind,
+            "asset": asset,
+            "isin": isin,
             "expiry": expiry,
             "tick": number(r[4] or 0),
             "lot": int(r[3] or 0),
@@ -125,7 +159,86 @@ def directory(segment):
             if not rows:
                 raise Refused("Instrument directory unavailable.", 503)
             _directory[segment] = (today, rows)
+            _stocks.clear()
         return _directory[segment][1]
+
+
+def compact(item):
+    return {
+        "symbol": item["symbol"],
+        "name": item["name"],
+        "ticker": item["ticker"],
+        "venue": item["venue"],
+        "kind": item["kind"],
+        "asset": item.get("asset", item["kind"]),
+        "tick": item["tick"],
+        "lot": item["lot"],
+    }
+
+
+def stocks(scope="all"):
+    if scope not in SCOPES:
+        raise Refused("Unsupported market.")
+    today = now().date().isoformat()
+    with _lock:
+        cached = _stocks.get(scope)
+        if cached and cached[0] == today:
+            return cached[1]
+        nse = directory("NSE_CM")
+        bse = directory("BSE_CM") if scope != "nse" else {}
+        if scope == "nse":
+            pool = [x for x in nse.values() if x.get("asset", "STOCK") == "STOCK"]
+            pool.extend(nse[s] for s in INDEXES if s in nse)
+            lead = [s for s in FEATURED if s.startswith("NSE:")]
+        elif scope == "bse":
+            pool = [x for x in bse.values() if x.get("asset", "STOCK") == "STOCK"]
+            if "BSE:SENSEX-INDEX" in bse:
+                pool.append(bse["BSE:SENSEX-INDEX"])
+            lead = ("BSE:SENSEX-INDEX", "BSE:RELIANCE-A", "BSE:TCS-A", "BSE:HDFCBANK-A", "BSE:INFY-A")
+        elif scope == "etfs":
+            nse_etfs = [x for x in nse.values() if x.get("asset") == "ETF"]
+            seen = {x.get("isin") for x in nse_etfs if x.get("isin")}
+            bse_etfs = [
+                x
+                for x in bse.values()
+                if x.get("asset") == "ETF" and (not x.get("isin") or x.get("isin") not in seen)
+            ]
+            pool = nse_etfs + bse_etfs
+            lead = ()
+        elif scope == "indices":
+            pool = [x for x in nse.values() if x.get("asset", x.get("kind")) == "INDEX"] + [
+                x for x in bse.values() if x.get("asset", x.get("kind")) == "INDEX"
+            ]
+            lead = BENCHMARKS
+        else:
+            nse_stocks = [x for x in nse.values() if x.get("asset", "STOCK") == "STOCK"]
+            seen = {x.get("isin") for x in nse_stocks if x.get("isin")}
+            bse_only = [
+                x
+                for x in bse.values()
+                if x.get("asset", "STOCK") == "STOCK"
+                and (not x.get("isin") or x.get("isin") not in seen)
+            ]
+            pool = nse_stocks + bse_only
+            for s in BENCHMARKS:
+                src = bse if s.startswith("BSE:") else nse
+                if s in src:
+                    pool.append(src[s])
+            lead = FEATURED
+        rank = {sym: i for i, sym in enumerate(lead)}
+        by_symbol = {x["symbol"]: x for x in pool}
+        ordered = sorted(
+            by_symbol.values(),
+            key=lambda x: (
+                0 if x["symbol"] in rank else 1,
+                rank.get(x["symbol"], 0),
+                x.get("ticker", "").upper(),
+                x["symbol"],
+            ),
+        )
+        items = [compact(x) for x in ordered]
+        _stocks[scope] = (today, items)
+        return items
 
 
 def lookup(symbol):
@@ -145,11 +258,26 @@ def search(segment, query):
     if len(q) > 60:
         raise Refused("Search text is too long.")
     records = directory(segment).values()
-    matches = [x for x in records if q in x["symbol"] or q in x["name"].upper()]
+    if q:
+        tokens = q.split()
+        matches = [
+            x
+            for x in records
+            if all(
+                t in x["symbol"]
+                or t in x["name"].upper()
+                or t in x.get("ticker", "").upper()
+                for t in tokens
+            )
+        ]
+    else:
+        matches = list(records)
     matches.sort(
         key=lambda x: (
-            x["ticker"] != q,
-            not x["symbol"][4:].startswith(q),
+            x.get("asset") == "DEBT",
+            x.get("ticker", "").upper() != q,
+            not x["symbol"][4:].startswith(q) if q else False,
+            not x.get("ticker", "").upper().startswith(q) if q else False,
             x["expiry"],
             x["symbol"],
         )
@@ -158,13 +286,14 @@ def search(segment, query):
 
 
 def quotes(auth, symbols):
-    if not 1 <= len(symbols) <= 24:
-        raise Refused("Choose up to 24 instruments.")
+    symbols = list(dict.fromkeys(s for s in symbols if s))
+    if not 1 <= len(symbols) <= 50:
+        raise Refused("Choose up to 50 instruments.")
     for s in symbols:
         lookup(s)
     raw = call("/data/quotes", auth, params={"symbols": ",".join(symbols)})
     values = {}
-    for q in raw["d"]:
+    for q in raw.get("d", []):
         if q.get("s") != "ok" or q["n"] not in symbols:
             continue
         v = q["v"]
@@ -180,8 +309,6 @@ def quotes(auth, symbols):
                 ("volume", "volume"),
             )
         }
-    if not values:
-        raise Refused("No quotes available for this selection.", 502)
     return {"quotes": values, "received": now().isoformat()}
 
 

@@ -13,8 +13,9 @@
 <div id="alert" role="status" hidden></div>
 <main id="market">
 <section id="watch">
-<div class="row pad"><h2>Watchlist</h2><small id="count"></small><div class="spacer"></div><button id="add" aria-label="Search markets">＋</button></div>
-<button class="search" id="search"><svg viewBox="0 0 24 24" width="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search markets<span class="spacer"></span><kbd>/</kbd></button>
+<div class="row pad"><h2>Indian stocks</h2><small id="count"></small><div class="spacer"></div><button id="search" title="Search F&amp;O, bonds and all segments"><svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>F&amp;O</span><span class="visually-hidden"> and all segments search</span></button></div>
+<div class="filterBox"><label class="visually-hidden" for="filter">Search company name or symbol</label><input id="filter" type="search" maxlength="60" placeholder="Search company or symbol (/)" autocomplete="off"></div>
+<div class="scopes" id="scopes" role="group" aria-label="Market segment"><button type="button" class="on" data-scope="all">All</button><button type="button" data-scope="nse">NSE</button><button type="button" data-scope="bse">BSE</button><button type="button" data-scope="etfs">ETFs</button><button type="button" data-scope="indices">Indices</button></div>
 <div class="row cap"><span>Instrument</span><div class="spacer"></div><span>Price / Chg %</span></div>
 <div id="list"></div>
 </section>

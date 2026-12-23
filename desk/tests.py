@@ -72,6 +72,7 @@ class Hosted(TestCase):
 
     def test_auth_and_csrf(self):
         for path in (
+            "instruments",
             "positions",
             "holdings",
             "orders",
@@ -222,3 +223,108 @@ class Hosted(TestCase):
         )
         self.assertEqual(send.call_count, 1)
         self.assertEqual(Order.objects.get().state, "submitted")
+
+    def test_stocks_directory_scopes_search_and_quotes(self):
+        def row(sym, name, r2, isin, ticker):
+            cols = [""] * 21
+            cols[0] = "1"
+            cols[1] = name
+            cols[2] = str(r2)
+            cols[3] = "1"
+            cols[4] = "0.05"
+            cols[5] = isin
+            cols[9] = sym
+            cols[12] = "100"
+            cols[13] = ticker
+            cols[16] = "XX"
+            return ",".join(cols)
+
+        nse_csv = "\n".join(
+            [
+                row("NSE:0ABCL30-N0", "ABCL 0% 2030 SR H3", 2, "INE674K07192", "0ABCL30"),
+                row("NSE:RELIANCE-EQ", "RELIANCE INDUSTRIES LTD", 0, "INE002A01018", "RELIANCE"),
+                row("NSE:TATAMOTORS-EQ", "TATA MOTORS LIMITED", 0, "INE155A01022", "TATAMOTORS"),
+                row("NSE:NIFTYBEES-EQ", "NIPPON INDIA ETF NIFTY BEES", 9, "INF204KB14I2", "NIFTYBEES"),
+                row("NSE:NIFTY50-INDEX", "NIFTY50-INDEX", 10, "", "NIFTY50"),
+            ]
+        ).encode()
+        bse_csv = "\n".join(
+            [
+                row("BSE:RELIANCE-A", "RELIANCE INDUSTRIES LTD", 0, "INE002A01018", "RELIANCE"),
+                row("BSE:HOCL-T", "HINDUSTAN ORGANIC CHEMICALS LT", 0, "INE048A01011", "HOCL"),
+                row("BSE:EMBASSY-IF", "Embassy Office Parks REIT", 50, "INE041025011", "EMBASSY"),
+                row("BSE:001HCCL29-F", "HCCL DEBT", 50, "INE549H07123", "001HCCL29"),
+                row("BSE:08ABB-B", "Nippon India Mutual Fund", 50, "INF204KB17R6", "08ABB"),
+                row("BSE:GOLD1-E", "KOTAK GOLD ETF", 4, "INF174KA1HJ8", "GOLD1"),
+                row("BSE:SENSEX-INDEX", "SENSEX-INDEX", 10, "", "SENSEX"),
+            ]
+        ).encode()
+
+        class FakeResp:
+            def __init__(self, content):
+                self.content = content
+
+            def raise_for_status(self):
+                pass
+
+        fyers._directory.clear()
+        fyers._stocks.clear()
+        c = self.connect("user111")
+
+        def fake_get(url, **kwargs):
+            if url.endswith("NSE_CM.csv"):
+                return FakeResp(nse_csv)
+            if url.endswith("BSE_CM.csv"):
+                return FakeResp(bse_csv)
+            raise AssertionError("Unexpected URL: " + url)
+
+        with patch("requests.get", side_effect=fake_get):
+            all_res = c.get("/api/instruments?scope=all").json()["items"]
+            all_syms = [x["symbol"] for x in all_res]
+            self.assertEqual(
+                all_syms,
+                [
+                    "NSE:RELIANCE-EQ",
+                    "NSE:NIFTY50-INDEX",
+                    "BSE:SENSEX-INDEX",
+                    "BSE:EMBASSY-IF",
+                    "BSE:HOCL-T",
+                    "NSE:TATAMOTORS-EQ",
+                ],
+            )
+            self.assertNotIn("BSE:RELIANCE-A", all_syms)
+            self.assertNotIn("NSE:0ABCL30-N0", all_syms)
+            self.assertNotIn("BSE:001HCCL29-F", all_syms)
+            self.assertNotIn("BSE:08ABB-B", all_syms)
+
+            bse_syms = [x["symbol"] for x in c.get("/api/instruments?scope=bse").json()["items"]]
+            self.assertIn("BSE:RELIANCE-A", bse_syms)
+            self.assertIn("BSE:HOCL-T", bse_syms)
+            self.assertNotIn("BSE:001HCCL29-F", bse_syms)
+
+            etf_syms = [x["symbol"] for x in c.get("/api/instruments?scope=etfs").json()["items"]]
+            self.assertEqual(etf_syms, ["BSE:GOLD1-E", "NSE:NIFTYBEES-EQ"])
+
+            idx_syms = [x["symbol"] for x in c.get("/api/instruments?scope=indices").json()["items"]]
+            self.assertEqual(idx_syms, ["NSE:NIFTY50-INDEX", "BSE:SENSEX-INDEX"])
+
+            self.assertEqual(c.get("/api/instruments?scope=bad").status_code, 400)
+
+            search_empty = [x["symbol"] for x in c.get("/api/search?segment=NSE_CM").json()["results"]]
+            self.assertEqual(search_empty[-1], "NSE:0ABCL30-N0")
+
+            search_multi = [x["symbol"] for x in c.get("/api/search?segment=NSE_CM&q=TATA+MOTOR").json()["results"]]
+            self.assertEqual(search_multi, ["NSE:TATAMOTORS-EQ"])
+
+            with patch.object(fyers, "call", return_value={"s": "ok", "d": []}) as quote_call:
+                ok_empty = c.get("/api/quote?symbols=NSE:RELIANCE-EQ")
+                self.assertEqual(ok_empty.status_code, 200)
+                self.assertEqual(ok_empty.json()["quotes"], {})
+                self.assertEqual(quote_call.call_count, 1)
+
+            with patch.object(fyers, "lookup", return_value={"symbol": "NSE:TEST-EQ"}):
+                too_many = ",".join(f"NSE:SYM{i}-EQ" for i in range(51))
+                self.assertEqual(c.get("/api/quote?symbols=" + too_many).status_code, 400)
+                fifty = ",".join(f"NSE:SYM{i}-EQ" for i in range(50))
+                with patch.object(fyers, "call", return_value={"s": "ok", "d": []}):
+                    self.assertEqual(c.get("/api/quote?symbols=" + fifty).status_code, 200)
