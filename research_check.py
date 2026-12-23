@@ -41,6 +41,10 @@ with sync_playwright() as p:
         page.click("#snapshot")
     snapshot = json.loads(f.value.path().read_text())
     assert snapshot["result"]["log"]
+    page.click('[data-tool="signals"]')
+    check("#signalLogin", "signals-offline")
+    assert not page.is_visible("#liveStrip")
+    assert not page.locator("#signalBoard").count()
     page.click('[data-tool="factors"]')
     page.fill("#events", "2026-01-05, Test dividend")
     page.click("#compute")

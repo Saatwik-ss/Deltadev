@@ -7,13 +7,13 @@ import os
 import sys
 import threading
 
-# Keep all SDK messages, including connect errors, off the private output pipe.
-wire = sys.stdout
-sys.stdout = sys.stderr
-logging.disable(logging.CRITICAL)
-
 
 def main():
+    # Only sanitized ticks go to the parent, never SDK logging or connect errors.
+    wire = sys.stdout
+    sys.stdout = sys.stderr
+    logging.disable(logging.CRITICAL)
+
     from fyers_apiv3.FyersWebsocket.data_ws import FyersDataSocket
 
     config = json.loads(sys.stdin.readline())
@@ -38,10 +38,17 @@ def main():
         stopped.set()
 
     socket = FyersDataSocket(
-        access_token=config["access"], litemode=False, write_to_file=False,
-        log_path=os.getcwd(), reconnect=False, on_connect=connected, on_message=emit,
-        on_error=stop, on_close=stop,
+        access_token=config["access"],
+        litemode=False,
+        write_to_file=False,
+        log_path=os.getcwd(),
+        reconnect=False,
+        on_connect=connected,
+        on_message=emit,
+        on_error=stop,
+        on_close=stop,
     )
+
     # EOF or a stop byte ends the feed even if the web process goes away.
     def watch_parent():
         sys.stdin.read(1)

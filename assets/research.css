@@ -11,6 +11,67 @@
 #labTabs button {
   flex: none;
 }
+#liveStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#liveStrip button {
+  color: var(--blue);
+  font-size: inherit;
+  padding: 4px 0;
+  background: none;
+}
+#liveStrip .monitorState {
+  margin-left: auto;
+  color: var(--muted);
+}
+#signalsNow {
+  display: grid;
+  gap: 18px 28px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  font-variant-numeric: tabular-nums;
+}
+#signalsNow article {
+  min-width: 0;
+}
+#output #signalsNow h2 {
+  margin: 0;
+}
+#signalsNow .row {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+#signalsNow strong {
+  font-size: 20px;
+  font-weight: 600;
+}
+#signalsNow .signalNow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 30px;
+}
+.signalNow b {
+  font-size: 23px;
+}
+#research #signalsNow .metrics div {
+  flex: 1 1 72px;
+  padding-right: 4px;
+}
+#signalsNow .metrics b {
+  font-size: 15px;
+}
+#labNotes button {
+  width: 100%;
+  margin: 8px 0 0;
+}
 .labLayout {
   display: grid;
   grid-template-columns: 270px minmax(0, 1fr);
@@ -358,6 +419,26 @@
   }
   #labTabs button {
     min-height: 40px;
+  }
+  #labTabs [data-tool="signals"] {
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
+  #liveStrip {
+    font-size: 12px;
+    gap: 8px 14px;
+    padding: 6px 10px;
+  }
+  #liveStrip .monitorState {
+    order: -1;
+    margin: 0;
+    width: 100%;
+  }
+  #liveStrip button {
+    display: none;
+  }
+  #research #signalsNow .metrics div {
+    flex-basis: 45%;
   }
   nav {
     gap: 0;

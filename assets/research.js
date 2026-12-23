@@ -17,7 +17,12 @@ import {
   resetPlots,
 } from "./research-ui.js"
 import { journal, logPrediction, reconcileDaily } from "./journal.js"
-import { startMonitor, showSignals, syncMonitor, refreshJournal } from "./signals.js"
+import {
+  startMonitor,
+  showSignals,
+  syncMonitor,
+  refreshJournal,
+} from "./signals.js"
 import { explorer } from "./explorer.js"
 export { recordFill } from "./journal.js"
 
@@ -149,9 +154,9 @@ function universe(symbol, benchmark = NIFTY) {
 
 export function openLab(context) {
   ctx = context
-  startMonitor(context,async ()=>{
-    const updated=await reconcileDaily(context)
-    if(updated&&tool==="journal"&&!$("match")) run()
+  startMonitor(context, async () => {
+    const updated = await reconcileDaily(context)
+    if (updated && tool === "journal" && !$("match")) run()
   })
   assetMap = new Map(
     [ctx.selected, ...ctx.items]
@@ -249,8 +254,10 @@ function switchTool(next) {
   $("inputToggle").setAttribute(
     "aria-expanded",
     String(
-      ["explorer", "journal", "signals"].includes(next) ||
-        (source() === "Imported" && !Object.keys(imported).length),
+      ["explorer", "journal"].includes(next) ||
+        (next !== "signals" &&
+          source() === "Imported" &&
+          !Object.keys(imported).length),
     ),
   )
   chain = null
@@ -260,7 +267,7 @@ function switchTool(next) {
     .forEach((b) => b.classList.toggle("on", b.dataset.tool === next))
   $("compute").textContent = tools[next]
   $("compute").disabled = false
-  $("dataset").hidden = ["journal", "options","signals"].includes(next)
+  $("dataset").hidden = ["journal", "options", "signals"].includes(next)
   $("assetBox").hidden = next === "portfolio"
   $("benchBox").hidden = !strategy
   $("inputs").innerHTML = ""
@@ -271,7 +278,7 @@ function switchTool(next) {
       ? "Current tab · separate from the broker ledger"
       : "Read-only research",
   )
-  if (next==="signals") {
+  if (next === "signals") {
     showSignals(ctx, exportsFor)
     return
   }
@@ -374,7 +381,7 @@ function switchTool(next) {
     return
   } else {
     $("labNotes").innerHTML =
-      "<p>Saved in this tab across reloads. New forecasts are scored when you rerun with the next completed bar, or reconcile manually. Export before closing the tab.</p>"
+      "<p>Saved in this tab across reloads. Connected monitoring checks daily FYERS forecasts every five minutes. You can also rerun a study or reconcile manually. Export before closing the tab.</p>"
   }
   if (strategy || next === "portfolio") inputHelp()
   run()
@@ -461,7 +468,7 @@ $("controls").onsubmit = (e) => {
 }
 
 async function run() {
-  if(tool==="signals") return syncMonitor()
+  if (tool === "signals") return syncMonitor()
   if (tool === "explorer") return routeRunner.run()
   const id = ++generation
   saveSettings()

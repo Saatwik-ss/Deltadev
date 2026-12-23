@@ -50,10 +50,12 @@ class IndexCall(models.Model):
     close = models.FloatField(null=True)
 
     class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["owner", "symbol", "minute"], name="one_index_call_per_minute")
-        ]
-        indexes = [models.Index(fields=["owner", "target"])]
+        constraints = (
+            models.UniqueConstraint(
+                fields=["owner", "symbol", "minute"], name="one_index_call_per_minute"
+            ),
+        )
+        indexes = (models.Index(fields=["owner", "target"]),)
 
 
 class ExecutionDay(models.Model):
@@ -65,6 +67,8 @@ class ExecutionDay(models.Model):
     fetched = models.BigIntegerField()
 
     class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["owner", "day"], name="one_trade_book_per_day")
-        ]
+        constraints = (
+            models.UniqueConstraint(
+                fields=["owner", "day"], name="one_trade_book_per_day"
+            ),
+        )

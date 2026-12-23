@@ -35,27 +35,58 @@ class Stream:
         self.stopped = threading.Event()
         self.directory = tempfile.TemporaryDirectory(prefix="dd-feed-")
         # No broker account secrets in the command line or inherited environment.
-        env = {k: v for k, v in os.environ.items() if k.upper() in {
-            "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "HOME", "USERPROFILE",
-            "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
-        }}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k.upper()
+            in {
+                "PATH",
+                "SYSTEMROOT",
+                "WINDIR",
+                "TEMP",
+                "TMP",
+                "LANG",
+                "HOME",
+                "USERPROFILE",
+                "SSL_CERT_FILE",
+                "REQUESTS_CA_BUNDLE",
+            }
+        }
         self.process = subprocess.Popen(
-            [str(interpreter()), "-I", "-B", "-u", str(Path(__file__).resolve().with_name("feed_worker.py"))],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            cwd=self.directory.name, env=env, text=True, encoding="utf-8",
+            [
+                str(interpreter()),
+                "-I",
+                "-B",
+                "-u",
+                str(Path(__file__).resolve().with_name("feed_worker.py")),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=self.directory.name,
+            env=env,
+            text=True,
+            encoding="utf-8",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         try:
-            self.process.stdin.write(json.dumps({
-                "access": auth["id"] + ":" + auth["token"], "symbols": INDEXES,
-            }) + "\n")
+            self.process.stdin.write(
+                json.dumps(
+                    {
+                        "access": auth["id"] + ":" + auth["token"],
+                        "symbols": INDEXES,
+                    }
+                )
+                + "\n"
+            )
             self.process.stdin.flush()
         except OSError:
             self.close()
             self.directory.cleanup()
             raise
         threading.Thread(target=self.read, daemon=True).start()
-        threading.Thread(target=self.reap, daemon=True).start()
+        self.reaper = threading.Thread(target=self.reap, daemon=True)
+        self.reaper.start()
 
     def read(self):
         try:
@@ -67,7 +98,7 @@ class Stream:
                     continue
                 with _LOCK:
                     if stamp >= self.ticks.get(symbol, {}).get("stamp", 0):
-                        self.ticks[symbol] = {"price":price, "stamp":stamp}
+                        self.ticks[symbol] = {"price": price, "stamp": stamp}
                         self.last_message = time.monotonic()
         except (ValueError, TypeError, OSError):
             pass
@@ -77,7 +108,11 @@ class Stream:
     def reap(self):
         while not self.stopped.wait(1):
             now = time.monotonic()
-            if now - self.last_use > IDLE or now - self.last_message > 45 or time.time() >= self.expires:
+            if (
+                now - self.last_use > IDLE
+                or now - self.last_message > 45
+                or time.time() >= self.expires
+            ):
                 break
         with _LOCK:
             if _FEEDS.get(self.key) is self:
@@ -120,7 +155,11 @@ def snapshot(grant, auth):
         stream.last_use = now
         if stream.stopped.is_set():
             return {}, "Data socket disconnected."
-        return dict(stream.ticks), "Streaming" if stream.ticks else "Waiting for exchange ticks"
+        latest = max((v["stamp"] for v in stream.ticks.values()), default=0)
+        state = (
+            "Streaming" if latest >= time.time() - 10 else "Waiting for exchange ticks"
+        )
+        return dict(stream.ticks), state
 
 
 def disconnect(key):
@@ -129,12 +168,14 @@ def disconnect(key):
         if stream:
             stream.stopped.set()
         _RETRY.pop(key, None)
+    if stream:
+        # Let the worker close its SDK log before TemporaryDirectory is finalized.
+        stream.reaper.join(timeout=3)
 
 
 @atexit.register
 def shutdown():
     with _LOCK:
-        for item in _FEEDS.values():
-            item.stopped.set()
-            if item.process.poll() is None:
-                item.process.terminate()
+        sessions = list(_FEEDS)
+    for key in sessions:
+        disconnect(key)
