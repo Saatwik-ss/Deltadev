@@ -1,0 +1,60 @@
+{% load static %}<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeltaDesk | Indian markets</title>
+<link rel="icon" href="{% static 'mark.svg' %}"><link rel="stylesheet" href="{% static 'desk.css' %}">
+<script type="module" src="{% static 'desk.js' %}"></script>
+</head><body>
+{% csrf_token %}
+<header><div class="brand"><img width="31" src="{% static 'mark.svg' %}" alt="">DeltaDesk</div>
+<nav><button class="on" data-view="market"><i data-icon="grid"></i>Markets</button><button data-view="positions"><i data-icon="case"></i>Positions</button><button data-view="orders"><i data-icon="list"></i>Orders</button><button data-view="holdings"><i data-icon="layers"></i>Holdings</button></nav>
+<div class="spacer"></div><button id="mode" class="amber">Demo · Paper</button>
+<button id="connect" class="blue">Connect FYERS</button><button id="settings" title="Account settings" aria-label="Account settings"><i data-icon="settings"></i></button></header>
+<div id="alert" role="status" hidden></div>
+<main id="market">
+<section id="watch">
+<div class="row pad"><h2>Watchlist</h2><small id="count"></small><div class="spacer"></div><button id="add" aria-label="Search markets">＋</button></div>
+<button class="search" id="search"><svg viewBox="0 0 24 24" width="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search markets<span class="spacer"></span><kbd>/</kbd></button>
+<div class="row cap"><span>Instrument</span><div class="spacer"></div><span>Price / Chg %</span></div>
+<div id="list"></div>
+</section>
+<div class="stack">
+<section id="chart">
+<div class="row pad caption"><h1 id="symbol">NIFTY 50</h1><small id="venue">NSE</small><b id="spot"></b><span id="move"></span><div class="spacer"></div><button id="expand" aria-label="Expand chart"><i data-icon="expand"></i></button></div>
+<div class="row bar"><div id="intervals"><button>1m</button><button class="on">5m</button><button>15m</button><button>1h</button><button>1D</button></div>
+<button id="style" title="Toggle line and candles"><i data-icon="candles"></i></button>
+<button id="indicator" title="Indicators"><i data-icon="fx"></i><span>Indicators</span></button>
+<div id="menu" popover><label><input type="checkbox" id="ema" checked>EMA 20</label><label><input type="checkbox" id="ema2">EMA 50</label><label><input type="checkbox" id="rsi" checked>RSI 14</label></div>
+<div class="spacer"></div><button id="reset" title="Reset zoom"><i data-icon="reset"></i></button></div>
+<div id="plot"><canvas aria-label="Interactive price chart"></canvas></div>
+</section>
+<section id="lower">
+<div class="row lowerTabs"><button id="depthTab" class="on">Market depth</button><button id="chainTab">Option chain</button><div class="spacer"></div><select id="expiry" aria-label="Expiry date" hidden></select><span id="age"></span></div>
+<div class="scroll" id="levels"></div>
+</section>
+</div>
+<div class="stack right">
+<section id="ticket"><div class="row pad"><h2>Order ticket</h2><div class="spacer"></div><small id="orderMode">PAPER</small></div>
+<div id="contract"></div>
+<div id="sides"><button class="selected" id="buy">Buy</button><button id="sell">Sell</button></div>
+<div class="row hint"><span>Intraday</span><span>DAY</span><span id="type">Paper fill</span></div>
+<label class="field"><span id="units">Quantity</span><input type="number" min="1" step="1" value="1" required id="quantity"></label>
+<label class="field">Price (₹)<input type="number" min="0.01" step="0.01" disabled id="limit"></label>
+<div class="row total"><span>Order value</span><div class="spacer"></div><b id="value">—</b></div>
+<button class="submit" id="review">Review paper order</button>
+<p id="explain"></p></section>
+<section id="details"><h2>Instrument details</h2><dl id="stats"></dl></section>
+</div>
+</main>
+<section id="ledger" hidden><div class="row pad"><h2 id="ledgerTitle"></h2><div class="spacer"></div><button id="bookMode"></button></div><div id="records"></div></section>
+<footer><span id="feed"></span><div class="spacer"></div><time id="clock"></time></footer>
+<dialog id="dialog"><div class="row pad"><h2 id="title"></h2><div class="spacer"></div><button aria-label="Close" id="close"><i data-icon="close"></i></button></div><div id="body"></div><p role="alert" id="error"></p></dialog>
+<template id="account"><p id="detailsText"></p><button class="blue wide" id="authBtn"></button><button class="wide" id="toggle"></button>
+{% if setup %}<details><summary>Owner · FYERS application keys</summary><p>Owner-only setup. Use your registered app and the exact callback below. Saving signs out all connected accounts.</p><code>{{ callback }}</code>
+<form id="setup" autocomplete="off">
+<label>Owner username<input name="username" required></label>
+<label>Owner password<input type="password" name="password" required></label>
+<label>Authenticator code<input name="otp" inputmode="numeric" pattern="[0-9]{6}" required></label>
+<label>FYERS app ID<input name="id" required></label><label>App secret<input type="password" name="secret" required></label>
+<button class="blue wide">Encrypt and save</button></form></details>{% endif %}</template>
+</body></html>
