@@ -31,3 +31,40 @@ class Order(models.Model):
     tag = models.CharField(max_length=24, unique=True)
     broker_id = models.CharField(max_length=80, blank=True)
     state = models.CharField(max_length=24, default="review")
+
+
+class IndexCall(models.Model):
+    """Immutable decision, followed by at most one observed outcome."""
+
+    owner = models.CharField(max_length=64)
+    symbol = models.CharField(max_length=32)
+    minute = models.BigIntegerField()
+    issued = models.BigIntegerField()
+    tick = models.BigIntegerField()
+    target = models.BigIntegerField()
+    entry = models.FloatField()
+    forecast = models.FloatField()
+    side = models.SmallIntegerField()
+    regime = models.CharField(max_length=24)
+    model = models.CharField(max_length=24)
+    close = models.FloatField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "symbol", "minute"], name="one_index_call_per_minute")
+        ]
+        indexes = [models.Index(fields=["owner", "target"])]
+
+
+class ExecutionDay(models.Model):
+    """Minimized, encrypted FYERS trade book for an account and IST date."""
+
+    owner = models.CharField(max_length=64)
+    day = models.DateField()
+    sealed = models.TextField()
+    fetched = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "day"], name="one_trade_book_per_day")
+        ]

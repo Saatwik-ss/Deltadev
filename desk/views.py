@@ -16,7 +16,7 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from . import fyers, orders
+from . import feed, fyers, orders
 from .models import BrokerApp, Grant, Order
 from .security import Refused, audit, digest, limit, sealed, unseal
 
@@ -45,11 +45,13 @@ def grant_for(request):
         return None
     g = Grant.objects.filter(pk=session, expires__gt=timezone.now()).first()
     if not g or not configured() or g.revision != broker_app()[1]:
+        feed.disconnect(session)
         return None
     return g
 
 
 def disconnect(request):
+    feed.disconnect(request.session.get("connection", ""))
     Grant.objects.filter(pk=request.session.get("connection", "")).delete()
     request.session.flush()
     rotate_token(request)
@@ -184,6 +186,7 @@ def handle(request, path):
         "preview",
         "send",
         "cancel",
+        "signals",
     }
     if request.method != ("POST" if write else "GET"):
         raise Refused("Invalid method.", 405)
@@ -214,6 +217,13 @@ def handle(request, path):
         }
     if not g:
         raise Refused("Connect your FYERS account.", 401)
+    if path == "signals":
+        if data:
+            raise Refused("The index monitor accepts no trading or market inputs.")
+        limit("signals", g.owner, 48)
+        from .signals import monitor
+
+        return monitor(g, auth)
     limit("api", g.owner, 160)
     if path == "instruments":
         scope = data.get("scope", "all")

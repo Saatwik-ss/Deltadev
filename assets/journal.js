@@ -125,6 +125,33 @@ export function logPrediction(user, input, result, source) {
   save(user, rows)
 }
 
+// Score the outstanding daily FYERS forecasts as soon as the next final close is available.
+// Keep simulated and imported series separate even when their symbols coincide.
+export async function reconcileDaily(ctx) {
+  const {user,api,iso}=ctx
+  if (!user.connected) return 0
+  const now=iso(Date.now()), today=now.slice(0,10)
+  const due=r=>r.kind==="Prediction"&&r.source==="FYERS"&&r.actual==null&&r.asOf<today
+  const symbols=[...new Set(read(user).filter(due).map(r=>r.symbol))]
+  let changes=0
+  for(const symbol of symbols.slice(0,20)) {
+    const {bars}=await api("history?"+new URLSearchParams({symbol, interval:"D"}))
+    const closed=bars.map(([time,open,,,close])=>({date:iso(time*1000).slice(0,10),open,close}))
+      .filter(b=>b.date<today||(b.date===today&&now.slice(11)>="15:31"))
+      .sort((a,b)=>a.date.localeCompare(b.date))
+    const rows=read(user)
+    for(const r of rows.filter(r=>due(r)&&r.symbol===symbol)) {
+      const i=closed.findIndex(b=>b.date===r.asOf)
+      const next=i>=0&&closed[i+1]
+      if(!next||!(next.open>0&&next.close>0)) continue
+      settle(r,next.open,next.close,next.date)
+      changes++
+    }
+    save(user,rows)
+  }
+  return changes
+}
+
 function settle(row, open, close, session) {
   row.session = session
   row.reference = open
@@ -217,6 +244,7 @@ export function journal(ctx, exportRows) {
     ])
     .reverse()
   $("output").innerHTML =
+    '<div id="indexJournal"></div>'+
     metric(
       ["Paper fills", rows.filter((r) => r.kind === "Paper").length],
       ["Scored calls", tracked.length],

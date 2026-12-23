@@ -16,7 +16,8 @@ import {
   status,
   resetPlots,
 } from "./research-ui.js"
-import { journal, logPrediction } from "./journal.js"
+import { journal, logPrediction, reconcileDaily } from "./journal.js"
+import { startMonitor, showSignals, syncMonitor, refreshJournal } from "./signals.js"
 import { explorer } from "./explorer.js"
 export { recordFill } from "./journal.js"
 
@@ -30,6 +31,7 @@ const factors = [
   "Value",
 ]
 const tools = {
+  signals: "Refresh now",
   strategy: "Run backtest",
   factors: "Analyze factors",
   portfolio: "Optimize portfolio",
@@ -38,6 +40,7 @@ const tools = {
   journal: "Refresh journal",
 }
 const labels = {
+  signals: "Live index signals",
   strategy: "Strategy backtest",
   factors: "Factor research",
   portfolio: "Portfolio allocation",
@@ -146,6 +149,10 @@ function universe(symbol, benchmark = NIFTY) {
 
 export function openLab(context) {
   ctx = context
+  startMonitor(context,async ()=>{
+    const updated=await reconcileDaily(context)
+    if(updated&&tool==="journal"&&!$("match")) run()
+  })
   assetMap = new Map(
     [ctx.selected, ...ctx.items]
       .filter(Boolean)
@@ -242,7 +249,7 @@ function switchTool(next) {
   $("inputToggle").setAttribute(
     "aria-expanded",
     String(
-      ["explorer", "journal"].includes(next) ||
+      ["explorer", "journal", "signals"].includes(next) ||
         (source() === "Imported" && !Object.keys(imported).length),
     ),
   )
@@ -253,7 +260,7 @@ function switchTool(next) {
     .forEach((b) => b.classList.toggle("on", b.dataset.tool === next))
   $("compute").textContent = tools[next]
   $("compute").disabled = false
-  $("dataset").hidden = ["journal", "options"].includes(next)
+  $("dataset").hidden = ["journal", "options","signals"].includes(next)
   $("assetBox").hidden = next === "portfolio"
   $("benchBox").hidden = !strategy
   $("inputs").innerHTML = ""
@@ -264,6 +271,10 @@ function switchTool(next) {
       ? "Current tab · separate from the broker ledger"
       : "Read-only research",
   )
+  if (next==="signals") {
+    showSignals(ctx, exportsFor)
+    return
+  }
   if (strategy) {
     $("inputs").innerHTML =
       select("model", "Strategy", models, settings.strategy) +
@@ -450,12 +461,14 @@ $("controls").onsubmit = (e) => {
 }
 
 async function run() {
+  if(tool==="signals") return syncMonitor()
   if (tool === "explorer") return routeRunner.run()
   const id = ++generation
   saveSettings()
   if (tool === "journal") {
     clearOutput()
     journal(ctx, (rows) => exportsFor({ rows }, rows))
+    refreshJournal()
     return
   }
   const previous = chain

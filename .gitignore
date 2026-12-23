@@ -1,4 +1,6 @@
 .venv/
+.venv-feed/
+fyersDataSocket.log
 .cache/
 __pycache__/
 *.py[cod]
