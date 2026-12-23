@@ -1,7 +1,7 @@
 const shapes = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   case: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M8 7V4q0-1 1-1h6q1 0 1 1v3M2 12q10 5 20 0M12 13v3"/>',
-  list: '<rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1" fill="#10151e"/><path d="M9 11h6m-6 5h5"/>',
+  list: '<rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1" fill="#06090e"/><path d="M9 11h6m-6 5h5"/>',
   layers: '<path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',
   settings:
     '<path d="m10 2-.6 2.4-2.2 1.3-2.4-.6-2.1 3.8 1.8 1.8v2.6l-1.8 1.8 2.1 3.8 2.4-.6 2.2 1.3L10 22h4l.6-2.4 2.2-1.3 2.4.6 2.1-3.8-1.8-1.8v-2.6l1.8-1.8-2.1-3.8-2.4.6-2.2-1.3L14 2Z"/><circle cx="12" cy="12" r="3.4"/>',

@@ -137,7 +137,7 @@ function draw() {
         [0, y],
         [w, y],
       ],
-      "#212936",
+      "#161d28",
     )
     text(money(p), W - 8, y, gray, "right")
   }
@@ -150,7 +150,7 @@ function draw() {
         [x, 40],
         [x, bottom],
       ],
-      "#1e2632",
+      "#131922",
     )
     text(
       frame === "1D" ? t.slice(5, 10) : t.slice(11),
@@ -166,12 +166,12 @@ function draw() {
       [w, bottom],
       [0, bottom],
     ],
-    "#293141",
+    "#1f2836",
   )
   if (line) {
     path(
       view.map((r, i) => [X(i), Y(r[4])]),
-      "#579aff",
+      "#2c9bd0",
       1.7,
     )
   } else
@@ -218,7 +218,7 @@ function draw() {
   dx = 12
   issues.forEach((on, i) => {
     if (!on) return
-    const color = i ? "#70a5ff" : "#efb359"
+    const color = i ? "#2c9bd0" : "#efb359"
     path(
       ind.map((r, k) => [X(k), Y(r[i])]),
       color,
@@ -248,7 +248,7 @@ function draw() {
         [0, h],
         [W, h],
       ],
-      "#303846",
+      "#212936",
     )
     const ry = (value) => h + panel * (1 - value / 100)
     rect(0, ry(70), w, panel * 0.4, "#9b74ff0e")
@@ -288,7 +288,7 @@ function draw() {
     if (y >= top && y < h)
       priceTag(y, hi - ((y - top) * range) / (h - top - 14), "#b3c1d6")
     const labelX = Math.min(w - 58, Math.max(58, x))
-    rect(labelX - 58, bottom, 116, 25, "#334158")
+    rect(labelX - 58, bottom, 116, 25, "#1b2838")
     text(active[0], labelX, H - 13, "white", "center")
   }
 }

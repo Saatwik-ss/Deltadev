@@ -291,7 +291,7 @@ export function explorer({
             type: "scatter",
             mode: "lines+markers",
             name: key,
-            line: { color: "#73aaff" },
+            line: { color: "#2c9bd0" },
           },
         ],
       }

@@ -81,7 +81,7 @@
   border-right: 1px solid var(--border);
   padding: 6px 17px 20px;
   min-width: 0;
-  background: #0f151e;
+  background: #06090e;
 }
 #research label {
   color: var(--muted);
@@ -102,7 +102,7 @@
   padding: 8px;
 }
 #research textarea {
-  background: #192231;
+  background: #101722;
   border: 0;
   border-radius: 5px;
   resize: vertical;
@@ -172,7 +172,7 @@
 .labHeader button,
 #output button {
   color: var(--blue);
-  background: #192231;
+  background: #101722;
   font-size: 13px;
 }
 #output {
@@ -224,7 +224,7 @@
 }
 #output th {
   padding: 9px 12px;
-  background: #192230;
+  background: #0d131c;
   color: var(--muted);
   font-size: 12px;
   letter-spacing: 0;

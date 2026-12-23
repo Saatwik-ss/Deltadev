@@ -17,12 +17,12 @@
 }
 :root {
   color-scheme: dark;
-  --bg: #090d14;
-  --panel: #111720;
-  --border: #242e3e;
+  --bg: #030508;
+  --panel: #090d12;
+  --border: #1b222e;
   --fg: #edf1f8;
   --muted: #a2afc2;
-  --blue: #73aaff;
+  --blue: #2c9bd0;
   --green: #31d3a2;
   --red: #ff7485;
 }
@@ -44,7 +44,7 @@ input {
   border-radius: 5px;
   color: inherit;
   padding: 8px 10px;
-  background: #192231;
+  background: #101722;
 }
 button,
 select,
@@ -61,7 +61,7 @@ button {
   color: var(--muted);
 }
 button:hover:not(:disabled) {
-  background-color: #25324a;
+  background-color: #182334;
   color: var(--fg);
 }
 button:disabled {
@@ -74,13 +74,13 @@ select:focus-visible {
   outline: 2px solid var(--blue);
 }
 button.blue {
-  background: #377bf0;
+  background: #0369a1;
   color: white;
 }
 .amber,
 #orderMode {
   color: #efbf70;
-  background: #302719;
+  background: #292013;
 }
 button.live,
 #orderMode.live {
@@ -91,7 +91,7 @@ small {
   font-size: 11px;
   padding: 3px 6px;
   color: #b4c0d2;
-  background: #232d3e;
+  background: #141c28;
   border-radius: 4px;
 }
 header,
@@ -106,7 +106,7 @@ footer {
 header {
   padding: 0 18px;
   height: 62px;
-  background: #0f151e;
+  background: #06090e;
   border-bottom: 1px solid var(--border);
 }
 .brand {
@@ -126,7 +126,7 @@ nav button,
 }
 .on {
   color: var(--blue);
-  border-color: #468afb;
+  border-color: #0284c7;
 }
 .spacer {
   flex: 1;
@@ -198,8 +198,8 @@ dialog,
   font-size: 12px;
   padding: 6px 9px;
   min-height: 28px;
-  border: 1px solid #303c50;
-  background: #0e141c;
+  border: 1px solid #263143;
+  background: #06090e;
   color: var(--fg);
   gap: 5px;
 }
@@ -225,14 +225,14 @@ dialog,
   font-size: 11px;
   padding: 5px 8px;
   min-height: 26px;
-  background: #151d29;
+  background: #0d131c;
   border: 1px solid transparent;
   flex-shrink: 0;
 }
 .scopes button.on {
-  background: #203758;
+  background: #0c2436;
   color: var(--blue);
-  border-color: #355a93;
+  border-color: #0369a1;
 }
 kbd {
   font-size: 11px;
@@ -241,7 +241,7 @@ kbd {
 }
 .cap,
 th {
-  background: #151d29;
+  background: #0d131c;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
@@ -251,7 +251,7 @@ th {
 .scroll {
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #364359 transparent;
+  scrollbar-color: #293446 transparent;
 }
 #list {
   flex: 1;
@@ -275,7 +275,7 @@ th {
   align-items: center;
   gap: 8px;
   text-align: left;
-  border-bottom: 1px solid #202735;
+  border-bottom: 1px solid #161d28;
   padding: 10px 12px;
   border-radius: 0;
   color: var(--fg);
@@ -283,8 +283,8 @@ th {
   font-size: 13px;
 }
 .ticker.active {
-  border-left-color: #4d8fff;
-  background: #192841;
+  border-left-color: #0284c7;
+  background: #0b2131;
 }
 .ticker b,
 .ticker em {
@@ -340,7 +340,7 @@ th {
   white-space: nowrap;
 }
 #intervals .on {
-  background: #203758;
+  background: #0c2436;
 }
 #plot {
   position: relative;
@@ -399,7 +399,7 @@ th {
 td {
   font-size: 13px;
   padding: 0 14px;
-  border-top: 1px solid #212a38;
+  border-top: 1px solid #171f2b;
   height: 34px;
 }
 td:first-child,
@@ -411,7 +411,7 @@ td button {
   color: var(--blue);
 }
 tr:hover {
-  background: #182332;
+  background: #0f1826;
 }
 #ticket,
 #details {
@@ -432,7 +432,7 @@ tr:hover {
 }
 #sides button {
   width: 50%;
-  background: #1c2636;
+  background: #111926;
 }
 #buy.selected,
 .submit {
@@ -446,7 +446,7 @@ tr:hover {
 }
 .submit:hover:not(:disabled) {
   filter: brightness(1.12);
-  background-color: #286cd4;
+  background-color: #0277b5;
 }
 .hint {
   justify-content: space-between;
@@ -464,9 +464,9 @@ tr:hover {
   font-size: 13px;
 }
 input:not([type="checkbox"]) {
-  background: #0b111a;
+  background: #05080d;
   color: var(--fg);
-  border: 1px solid #354156;
+  border: 1px solid #2a3648;
   width: 100%;
   padding: 9px;
 }
@@ -539,7 +539,7 @@ dialog {
   box-shadow: 0 20px 80px #0007;
 }
 dialog::backdrop {
-  background: #02050bbe;
+  background: #010307cc;
 }
 dialog .pad {
   border-bottom: 1px solid var(--border);
@@ -685,7 +685,7 @@ form label {
     flex: 1;
   }
   .ticker.active {
-    border-bottom-color: #4d8fff;
+    border-bottom-color: #0284c7;
   }
   #details {
     min-height: 235px;
