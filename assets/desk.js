@@ -472,6 +472,7 @@ function showChain(d) {
 }
 async function poll(id) {
   if (id !== cycle) return
+  let panel = ""
   const s = selected,
     remote = connected()
   try {
@@ -507,7 +508,7 @@ async function poll(id) {
     }
     const code = encodeURIComponent(s.symbol)
     const first = !bars.length
-    if (first || Date.now() - historyAt > 60000) {
+    if (Date.now() - historyAt > 60000) {
       const fresh = remote
         ? (
             await api(
@@ -516,6 +517,10 @@ async function poll(id) {
                 "&interval=" +
                 ({ "1h": "60", "1D": "D" }[frame] || parseInt(frame)),
             )
+            .catch((err) => {
+              if (armed) throw err
+              return { bars: [] }
+            })
           ).bars.map((r) => [iso(r[0] * 1000), ...r.slice(1, 5)])
         : demo.candles(s, frame)
       if (id !== cycle) return
@@ -554,6 +559,7 @@ async function poll(id) {
         "<p>Indices have no order book. Open the option chain or select a stock or future.</p>"
       $("age").textContent = ""
     } else {
+      panel = options ? "Option chain" : "Market depth"
       const data = remote
         ? await api(
             options
@@ -570,9 +576,15 @@ async function poll(id) {
       if (options) showChain(data)
       else showDepth(data)
     }
-    if (remote) notice()
+    if (remote) notice(!bars.length ? "Chart history unavailable for " + s.symbol + ". Watchlist quotes are still updating." : "")
   } catch (e) {
     if (id !== cycle) return
+    if (panel && !armed && received) {
+      $("levels").textContent = panel + " unavailable"
+      $("age").textContent = ""
+      notice(panel + " unavailable. Watchlist quotes are still updating. " + e.message)
+      return
+    }
     notice(
       e.message +
         " · Updates paused. Select the instrument or view again to retry.",
@@ -597,6 +609,7 @@ $("intervals").onclick = (e) => {
   e.target.classList.add("on")
   frame = e.target.textContent
   bars = []
+  historyAt = 0
   restart()
 }
 function lower(name) {
