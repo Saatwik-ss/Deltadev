@@ -1,0 +1,16 @@
+.venv/
+.cache/
+__pycache__/
+*.py[cod]
+*.sqlite3*
+staticfiles/
+*.egg-info/
+build/
+dist/
+.env
+openbb.toml
+.openbb.toml
+*.spec
+.ipynb_checkpoints/
+.openbb_platform/
+.ruff_cache/

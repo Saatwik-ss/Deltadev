@@ -1,0 +1,374 @@
+#research {
+  margin: 12px;
+  min-height: calc(100dvh - 116px);
+}
+#labTabs {
+  overflow-x: auto;
+  gap: 8px;
+  white-space: nowrap;
+  justify-content: flex-start;
+}
+#labTabs button {
+  flex: none;
+}
+.labLayout {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  min-height: calc(100dvh - 162px);
+}
+.labLayout aside {
+  border-right: 1px solid var(--border);
+  padding: 6px 17px 20px;
+  min-width: 0;
+  background: #0f151e;
+}
+#research label {
+  color: var(--muted);
+  display: block;
+  margin: 12px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#research :is(input, select, textarea) {
+  display: block;
+  color: var(--fg);
+  width: 100%;
+  min-width: 0;
+  margin: 5px 0 0;
+  font:
+    13px "Segoe UI",
+    sans-serif;
+  padding: 8px;
+}
+#research textarea {
+  background: #192231;
+  border: 0;
+  border-radius: 5px;
+  resize: vertical;
+  min-height: 78px;
+  font:
+    12px/1.5 Consolas,
+    monospace;
+}
+#research select[multiple] {
+  min-height: 133px;
+  padding: 3px;
+}
+#research option {
+  padding: 4px;
+}
+#research input[type="checkbox"] {
+  display: inline-block;
+  width: auto;
+  margin: 0 5px 0 0;
+  vertical-align: middle;
+}
+#research details {
+  margin: 10px 0;
+}
+#research summary {
+  color: var(--blue);
+  font-size: 13px;
+  margin: 13px 0 7px;
+}
+#research .pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 10px;
+}
+#compute {
+  width: 100%;
+  margin: 17px 0 0;
+  min-height: 37px;
+}
+#labNotes p {
+  font-size: 12px;
+}
+#exportWatch {
+  padding-left: 0;
+  color: var(--blue);
+  font-size: 12px;
+}
+#inputToggle {
+  display: none;
+}
+.labBody {
+  min-width: 0;
+  padding: 20px 24px;
+}
+.labHeader {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 15px;
+}
+.labHeader > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.labHeader p {
+  margin: 5px 0 0;
+}
+.labHeader button,
+#output button {
+  color: var(--blue);
+  background: #192231;
+  font-size: 13px;
+}
+#output {
+  min-width: 0;
+}
+#output h2 {
+  margin: 21px 0 9px;
+  font-size: 15px;
+}
+#output h2:first-child {
+  margin-top: 0;
+}
+#output p {
+  margin: 6px 0 12px;
+  overflow-wrap: anywhere;
+}
+#output pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+}
+#research .metrics {
+  display: flex;
+  flex-wrap: wrap;
+  border-block: 1px solid var(--border);
+  gap: 15px 0;
+  padding: 14px 0;
+}
+.metrics div {
+  flex: 1 1 105px;
+  padding-right: 12px;
+}
+.metrics span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.metrics b {
+  font-size: 17px;
+  font-weight: 600;
+}
+#output .grid {
+  max-height: 370px;
+  overflow: auto;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+#output th {
+  padding: 9px 12px;
+  background: #192230;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+#output td {
+  padding: 7px 12px;
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#output td input {
+  width: 66px;
+  margin: 0;
+  padding: 5px;
+}
+#output .matrix td {
+  text-align: right;
+}
+#output .matrix td:first-child {
+  text-align: left;
+}
+#output .pos {
+  color: #68e2bf;
+  background: #10332e;
+}
+#output .neg {
+  color: #ff9fa9;
+  background: #38212b;
+}
+#output .muted {
+  color: var(--muted);
+}
+#labStatus {
+  color: #efbf70;
+  margin: 10px 0;
+}
+#labStatus.error {
+  color: var(--red);
+}
+#output figure {
+  margin: 10px 0 17px;
+}
+#output figcaption {
+  font-size: 12px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  min-height: 22px;
+}
+#output figure svg {
+  display: block;
+  width: 100%;
+  touch-action: pan-y;
+  overflow: visible;
+  cursor: crosshair;
+}
+#output .series0 {
+  color: var(--blue);
+}
+#output .series1 {
+  color: #f5ba69;
+}
+#output .series2 {
+  color: var(--green);
+}
+#output .series3 {
+  color: var(--red);
+}
+#output .plot {
+  height: 350px;
+  min-width: 0;
+}
+#output .plot iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+#output .actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+#research #routeList {
+  height: 205px;
+  font:
+    12px Consolas,
+    monospace;
+}
+#research .hintText {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  margin-top: 7px;
+}
+#research .chainQty {
+  width: 68px;
+}
+#research button:focus-visible,
+#research textarea:focus-visible {
+  outline: 2px solid var(--blue);
+}
+@media (min-width: 911px) and (max-width: 1130px) {
+  header {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  nav {
+    gap: 0;
+  }
+  nav button {
+    padding: 8px 6px;
+    font-size: 13px;
+  }
+  nav button i {
+    display: none;
+  }
+  .brand {
+    margin-right: 4px;
+  }
+}
+@media (max-width: 910px) {
+  .labLayout {
+    grid-template-columns: 226px minmax(0, 1fr);
+  }
+  .labBody {
+    padding: 15px;
+  }
+  #research {
+    margin: 7px;
+  }
+}
+@media (max-width: 710px) {
+  .labLayout {
+    display: block;
+  }
+  .labLayout aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 2px 13px 10px;
+  }
+  #dataset {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 10px;
+  }
+  #dataset label:first-child,
+  #importLabel {
+    grid-column: 1/-1;
+  }
+  #inputToggle {
+    display: flex;
+    color: var(--blue);
+    width: 100%;
+    min-height: 40px;
+  }
+  #inputToggle::after {
+    content: " −";
+  }
+  #inputToggle[aria-expanded="false"]::after {
+    content: " +";
+  }
+  #inputToggle[aria-expanded="false"] ~ * {
+    display: none;
+  }
+  #labTabs {
+    padding: 0 6px;
+    gap: 2px;
+    display: grid;
+    grid-template-columns: 1fr 1.4fr 1fr;
+    height: auto;
+  }
+  #labTabs button {
+    font-size: 12px;
+    padding: 8px;
+  }
+  .labBody {
+    padding: 14px 11px;
+  }
+  .labHeader > div:first-child {
+    width: 100%;
+  }
+  .labHeader .spacer {
+    display: none;
+  }
+  #research .metrics div {
+    flex: 1 1 96px;
+  }
+  #labTabs button {
+    min-height: 40px;
+  }
+  nav {
+    gap: 0;
+  }
+  #labNotes p {
+    margin: 7px 0 0;
+  }
+}
+@media (max-width: 390px) {
+  nav button {
+    padding: 6px 3px;
+    font-size: 11px;
+  }
+}

@@ -1,4 +1,107 @@
-# DeltaDesk on Render
+# DeltaDesk
+
+DeltaDesk combines the Indian markets terminal, manual FYERS controls and a read-only research workspace. The Django service runs without OpenBB. Install the optional environment below for the OpenBB explorer, SDK, charts, API, CLI and MCP.
+
+## Local research
+
+Use Python 3.11.5 or a compatible later 3.11 release. Run these commands from this repository in PowerShell. The optional install is large. Build the OpenBB reference before starting Django, and rebuild after adding or removing extensions.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-research.txt
+openbb-build
+$env:DESK_DEV = '1'
+$env:DESK_DEV_PORT = '8896'
+python manage.py migrate
+python workbench.py terminal
+```
+
+Open [DeltaDesk](http://127.0.0.1:8896/), select a stock in **Markets**, then open **Research**. The terminal starts in paper mode. The launcher uses port 8896 by default. Direct `manage.py runserver` retains the original 8877 default for origin checks unless you set `DESK_DEV_PORT`. Keep the host and port consistent with the browser URL.
+
+- **Backtest** compares the selected instrument with NIFTY 50 by default. Select another benchmark, change the strategy or edit the simulated costs, then run the test. Demo prices, dates, volume, open interest, earnings and option quotes are simulated. The demo uses consecutive calendar days. Connected mode requests daily FYERS history and drops today's bar before 15:30 IST. Coverage depends on the instrument and permissions.
+- **Factors & events** shows signal scores, correlations, attribution and regime statistics. Enter events one per line such as `2025-06-10, Dividend`. You can also load calendar rows from the explorer. Review event dates and filter out unrelated companies first.
+- **Portfolio** accepts 2–12 assets. Use Ctrl or Shift to select several. Enter relative market values and sector or asset group labels under Holdings & groups. The change column shows the target less the current weight. Positive trade values are purchases. These are research outputs only.
+- **Options** reads the selected NIFTY or BANK NIFTY expiry. Choose a preset or edit signed quantities in the chain and price again. Demo mode uses a seven-day NIFTY chain. Use OpenBB for other underlyings and multi-expiry surfaces.
+- **OpenBB** searches the installed catalog and builds forms from its declared fields. Try `technical.sma` with `@history` and chart enabled, or `extra.yahoo.historical` with `RELIANCE.NS,^NSEI` for a one-year adjusted price panel. Select **Use price history** to transfer results. Symbols follow each provider's conventions. Yahoo history accepts 6mo, 1y, 2y, 5y or 10y. Verify the latest bar is complete before running a study. With only one symbol the benchmark defaults to the same instrument.
+- **Journal** records each paper fill and each distinct latest forecast. It stores the record in the current tab's session storage, separated by broker grant or demo. The existing Positions and Orders paper ledger remains in memory and clears on reload. Export and merge journal JSON to carry records between tabs or sessions. Restoring the journal does not restore positions or place orders. Do not merge unrelated accounts. Treat exports as private.
+
+### Data, providers and research exports
+
+The local explorer reads OpenBB's generated reference. Its contents depend on the extensions and their versions. In the tested environment it exposed 1,084 OpenBB commands and 38 additional feeds or calculations. Access depends on provider credentials, entitlements, licensing, coverage and rate limits. A missing provider, denied request or empty result is surfaced directly. FYERS data never substitutes for it.
+
+The standard OpenBB install includes BLS, Cboe, CFTC, Deribit, ECB, Fama–French, Federal Reserve, FINRA, FRED, Government US, IMF, JODI, Nasdaq, OECD, SEC, TMX and US EIA. Set provider environment variables such as `FRED_API_KEY`, `BLS_API_KEY`, `CONGRESS_GOV_API_KEY` and `EIA_API_KEY` in the local process or use OpenBB's per-user settings. The additional FMP adapter reads `FMP_API_KEY` from the environment. Keep secrets outside the repository. The SDK reads its own layered `openbb.toml`, credentials, logging and entry points. Only install trusted extensions. The Django explorer requires development mode and a loopback client. Never put the development server behind a public proxy. The hosted service retains the native analysis tools without exposing local provider credentials.
+
+| Area | Where to start |
+| --- | --- |
+| Fundamentals and estimates | `equity.fundamental`, `equity.estimates`, `equity.compare`, `sec` for financials, MD&A, segment revenue, compensation, filings and company facts. `extra.fmp` adds reported statements, revenue splits, headcount, ESG disclosures, transcripts, forward estimates, peer and sector data. `extra.yahoo` includes forward P/E and trailing dividend yield. |
+| Ownership and discovery | `equity.ownership`, `equity.shorts`, `equity.darkpool.otc`, `equity.screener`, `equity.calendar`, `extra.finra.short_volume`, `extra.fmp` congressional trades, Yahoo holders, share statistics, corporate events and [predefined Yahoo screens](https://ranaroussi.github.io/yfinance/reference/api/yfinance.screen.html). |
+| Macro and rates | `economy`, `economy.shipping`, `imf.portwatch`, `bls`, `fred`, `federal_reserve`, `fixedincome`, `ustreasury` and `finra.fixedincome`. Use `extra.model.svensson_curve` with at least six distinct positive tenors and corresponding yields. |
+| Funds and indices | `etf` for search, history, holdings, N-PORT, country, sector and equity exposures. `index` for snapshots, price histories, sectors and constituents. |
+| Derivatives | `derivatives.futures`, `derivatives.options`, `cboe.options`, `deribit.options`. Run a chain and pass `@last` to a compatible surface command. Yahoo unusual activity filters contracts with volume of at least 100 and at least twice positive OI. This is a screening rule. |
+| Commodities, FX and crypto | `commodity`, `usda`, `eia`, `jodi`, `currency`, `crypto`, `extra.fmp.fx_snapshot` and `extra.fmp.crypto_search`. |
+| Studies | `technical` includes overlays, channels, oscillators, volatility estimators, rotation, multi-symbol tools and signal detectors. `quantitative` includes performance ratios, rolling statistics, CAPM and factor tools. `econometrics` includes panel and OLS models, GARCH, unit-root, cointegration, causality and diagnostic tests. |
+| News | `news.rss_providers`, `news.rss_feeds`, `news.rss` with optional article-body extraction, `news.company` and `extra.fmp.world_news`. View records as text, including any Markdown supplied by OpenBB. |
+
+Some datasets need user-supplied observations. In `extra.model`, paste a JSON array into **data**. `top_retail` ranks supplied `symbol,buys,sells` rows by net purchases. `dark_pool_prints` ranks licensed off-exchange prints by `price × size` and filters by symbol. `sp500_multiples` divides aggregate market cap by total earnings, revenue and book value for supplied constituents. The caller supplies membership and comparable statement dates. These tools do not include a live retail or dark-pool feed or an official S&P valuation series. For `svensson_curve` use `tenor` in years and `yield` in a consistent unit. The fitted grid spans the observed tenors.
+
+Use `@history` in a dataset field for daily observations, `@last` for the preceding result in the same explorer session, or paste JSON in the exact schema expected by the selected command. For regressions and panels provide all required dependent, explanatory, time and entity fields. The explorer renders returned Plotly figures in a separate frame and offers a numeric plot for tabular results. Only the first 500 rows are rendered. Exports include the full result. Settings, arbitrary URL/file parameters and download commands are excluded from the web adapter. Use the local SDK directly for capabilities outside that boundary.
+
+**CSV input** uses a simple unquoted comma-separated file, one row per symbol per session, ISO dates and no thousands separators. Provide at least 81 common dates. Open and close must be positive. High, low, volume, OI and point-in-time EPS are optional for the backtester. Some indicators require all OHLCV fields. Use a consistent adjustment convention and avoid filling history with today's EPS. Prices in different currencies need conversion before comparison. Research requests are capped at 2 MiB and 3,000 daily bars per instrument.
+
+```csv
+symbol,date,open,high,low,close,volume,oi,eps
+ABC,2025-01-02,100,103,99,102,24000,,4.1
+INDEX,2025-01-02,22000,22300,21950,22100,100000,,
+```
+
+**Save JSON** preserves the original inputs, data source, parameters and results for native studies. The Backtest and Portfolio views can reload price snapshots through Imported data. CSV saves the active ledger, attribution, target weights, chain, journal or explorer results. Export filtered watchlist includes the current market filter and available marks. Spreadsheet exports prefix formula-like text for safety. Use JSON to reproduce calculations. The following commands replay the same functions through the SDK and open the [example notebook](examples/research.ipynb).
+
+```powershell
+python workbench.py replay .\deltadesk-strategy.json
+python -m pip install jupyterlab
+python workbench.py lab
+```
+
+### Methodology
+
+1. **Alignment and labels.** Intersect session dates across the required series and sort chronologically. Use 20 initial observations for features. At close t, forecast the next common session's open-to-close return. Train first after 61 closes on 40 completed labels and refit every 20 sessions on all prior labels available at the decision close. The same schedule runs on the final bar. No random train/test shuffle. See [time-ordered evaluation](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html). Changing the sample start changes the refit calendar. Repeated parameter tuning on the same sample can overfit.
+2. **Factors and signals.** Momentum is the 20-session return divided by 20-day realized risk. Reversal negates the five-session return and scales by five-day risk. Low volatility compares 20- and up-to-60-session daily volatility. Volume and OI compare current levels with the preceding 20 sessions and use the latest return sign. Value is ten times earnings yield. Scores are clipped to ±4. Missing inputs receive zero. Ridge centers and scales within each training window, multiplies by the selected weights and fits an unpenalized intercept with penalty 10 on coefficients. The threshold is a symmetric dead band in basis points. The weighted blend uses the sign of the weighted score. Momentum, reversal and the 5/20 SMA crossover are fixed alternatives. Negative weights reverse a blend input. In ridge the fitted coefficient can change sign, so weights primarily control feature scaling and shrinkage.
+3. **Attribution and regimes.** IC is the full-sample Pearson correlation of each available score with the next return. Ridge contributions plus the intercept equal the raw forecast. On executed trades the notional-weighted contributions, intercept, prediction residual and negative costs sum to net P&L. This accounting decomposition cannot establish causation. High volatility means 20-session volatility exceeds 1.4 times trailing volatility. Otherwise normalized momentum above +1 or below −1 indicates a trend. Other sessions are sideways. The event study uses the first common session on or after a date, measures from the prior close through days 0, 1 and 5, and subtracts the benchmark move. Missing or future windows remain blank.
+4. **Execution.** Only Up enters a whole-unit long at the next open, using affordable capital including fees. Exit at that close. Down and Flat stay in cash. Apply adverse slippage at each fill and proportional brokerage and taxes on each side. Defaults of 1, 1 and 2 basis points for brokerage, taxes and slippage are illustrative. Replace them with the relevant expense assumptions. No borrowing, margin, liquidity, exchange lots, partial fills, corporate action processing, holidays or market impact beyond the entered assumptions. The reference is frictionless close-to-close buy-and-hold, which includes overnight exposure. Index trades are hypothetical. No research result arms or submits a broker order.
+5. **Performance.** Compound daily returns including cash sessions. Use 252 sessions per year, sample standard deviation for Sharpe, zero-target downside RMS for strategy Sortino, positive excess divided by absolute negative excess for Omega, and running-peak drawdown. Profit factor divides gross winning P&L by gross losing magnitude after modeled costs. Win rate counts profitable executed trades. Direction accuracy covers all non-flat calls, including Down. Undefined ratios display a dash. The strategy cash rate is zero. Estimates are experimental and do not demonstrate future performance.
+6. **Portfolio.** Long-only weights sum to one. Use historical arithmetic means and sample covariance with SLSQP for maximum Sharpe or minimum variance. Equal weights provide a baseline. The annual cash rate adjusts excess returns. Target weights, correlation and component variance shares use the full panel. Historical rebalancing begins after 60 returns, estimates weights on expanding prior data, allows fractional weights to drift between rebalances and excludes costs. Historical 95% one-session VaR is the 95th percentile of losses. CVaR averages losses at or above that cutoff.
+7. **Options.** Solve the European Black–Scholes price for implied volatility by bisection up to 500% annualized with continuous interest, zero dividends and a 365-day year. Unsolvable quotes remain blank. Delta and gamma measure spot sensitivity, theta is per calendar day and vega per one percentage point. See [OIC on option sensitivities](https://www.optionseducation.org/advancedconcepts/understanding-options-greeks). PCR uses put OI divided by call OI. Max pain minimizes OI-weighted intrinsic payout over loaded strikes only. Expiry P&L uses signed intrinsic value less premium per unit before fees and lot multipliers.
+8. **Journal.** Paper fills use the review price with no simulated friction. Journal slippage measures adverse difference from the available quote at fill, in basis points. Opposing fills match FIFO for journal returns. The positions screen continues to use average cost. Rerun a forecast on matching history with the next completed bar to score it, or reconcile manually. The live comparison uses user-entered long entry, exit and unit costs against the modeled per-unit execution for the same session. There is no automatic live-fill import. Simulated or retrospectively imported observations are not evidence of forward performance.
+
+### OpenBB tools and verification
+
+The optional package registers `obb.deltadesk.backtest`, `portfolio` and `options` via `openbb_core_extension`. Each accepts `payload=snapshot["input"]` from a native export and returns an OBBject. Use `.to_dataframe()` for rows and `.extra` for the report. The same extension appears in the OpenBB FastAPI, CLI and MCP surfaces. None exposes Django's trading functions. Run each service separately and keep it local.
+
+```powershell
+python workbench.py api --host 127.0.0.1 --port 6900
+python workbench.py mcp --transport stdio --tool-discovery
+python workbench.py cli -i
+python workbench.py cli --batch
+python workbench.py cli --generate-spec --server http://127.0.0.1:6900 --output local.spec
+python workbench.py cli --spec local.spec --describe deltadesk.backtest
+python workbench.py api --spec local.spec
+```
+
+OpenBB supplies the Workspace widgets builder, middleware hooks, CLI JSON and NDJSON modes, extension generation, API specification proxy, and MCP discovery, pipelines, prompts and skills. Use `python workbench.py cli --help` and `python workbench.py mcp --help` for version-specific flags, including HTTP and SSE transports. Review local authentication and logging before using sensitive data.
+
+For the optional upstream resources set `OPENBB_SOURCE` to an existing OpenBB checkout. It defaults to `~/Downloads/OpenBB-develop`. The commands below launch the original resources from that directory. The Tauri/React desktop launcher owns its own Miniforge/Conda environments and service settings. Install the DeltaDesk extension in the environment it manages if you want those commands there. The desktop source needs Rust, Node, OpenSSL and its npm dependencies. Streamlit, JupyterLab and Apache Beam have separate dependencies listed in the checkout. Use isolated environments for those samples. The desktop and example projects are external to this repository.
+
+```powershell
+python workbench.py desktop
+python workbench.py examples
+python workbench.py news
+python workbench.py beam
+```
+
+For local verification run `python manage.py test` and `python openbb_check.py` in development mode. For browser tests run the demo with live trading disabled, install Playwright in the browser-test environment and run `python browser_check.py` and `python research_check.py` with the same `DESK_DEV_PORT`. These scripts require Chrome. They use synthetic data.
+
+## DeltaDesk on Render
 
 This is a standalone FYERS web service. Deploy the supplied ZIP contents from a **private** repository with `render.yaml` at its root and this directory named `hosted`. The local Windows terminal and research directories are not part of this deployment.
 

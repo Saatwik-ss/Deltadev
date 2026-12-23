@@ -3,11 +3,12 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DeltaDesk | Indian markets</title>
 <link rel="icon" href="{% static 'mark.svg' %}"><link rel="stylesheet" href="{% static 'desk.css' %}">
+<link rel="stylesheet" href="{% static 'research.css' %}">
 <script type="module" src="{% static 'desk.js' %}"></script>
 </head><body>
 {% csrf_token %}
 <header><div class="brand"><img width="31" src="{% static 'mark.svg' %}" alt="">DeltaDesk</div>
-<nav><button class="on" data-view="market"><i data-icon="grid"></i>Markets</button><button data-view="positions"><i data-icon="case"></i>Positions</button><button data-view="orders"><i data-icon="list"></i>Orders</button><button data-view="holdings"><i data-icon="layers"></i>Holdings</button></nav>
+<nav><button class="on" data-view="market"><i data-icon="grid"></i>Markets</button><button data-view="research"><i data-icon="fx"></i>Research</button><button data-view="positions"><i data-icon="case"></i>Positions</button><button data-view="orders"><i data-icon="list"></i>Orders</button><button data-view="holdings"><i data-icon="layers"></i>Holdings</button></nav>
 <div class="spacer"></div><button id="mode" class="amber">Demo · Paper</button>
 <button id="connect" class="blue">Connect FYERS</button><button id="settings" title="Account settings" aria-label="Account settings"><i data-icon="settings"></i></button></header>
 <div id="alert" role="status" hidden></div>
@@ -47,6 +48,7 @@
 <section id="details"><h2>Instrument details</h2><dl id="stats"></dl></section>
 </div>
 </main>
+{% include "research.html" %}
 <section id="ledger" hidden><div class="row pad"><h2 id="ledgerTitle"></h2><div class="spacer"></div><button id="bookMode"></button></div><div id="records"></div></section>
 <footer><span id="feed"></span><div class="spacer"></div><time id="clock"></time></footer>
 <dialog id="dialog"><div class="row pad"><h2 id="title"></h2><div class="spacer"></div><button aria-label="Close" id="close"><i data-icon="close"></i></button></div><div id="body"></div><p role="alert" id="error"></p></dialog>

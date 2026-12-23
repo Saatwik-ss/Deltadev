@@ -6,3 +6,5 @@ cryptography==51.0.1
 requests==2.34.2
 gunicorn==27.0.1
 pyotp==2.12.5
+numpy==2.4.6
+scipy==1.17.1

@@ -1,0 +1,36 @@
+<section id="research" hidden>
+  <div id="labTabs" class="row lowerTabs" role="group" aria-label="Research tools">
+    <button data-tool="strategy" class="on">Backtest</button>
+    <button data-tool="factors">Factors &amp; events</button>
+    <button data-tool="portfolio">Portfolio</button>
+    <button data-tool="options">Options</button>
+    <button data-tool="explorer">OpenBB</button>
+    <button data-tool="journal">Journal</button>
+  </div>
+  <div class="labLayout">
+    <aside id="labSidebar">
+      <button id="inputToggle" aria-controls="controls" aria-expanded="true">Research inputs</button>
+      <form id="controls">
+        <div id="dataset">
+          <label>Daily history<select id="labSource"><option id="nativeSource" value="desk">Terminal</option><option value="import">Imported data</option></select></label>
+          <label id="importLabel" hidden>CSV or research JSON<input id="labFile" type="file" accept=".csv,.json"></label>
+          <label id="assetBox">Instrument<select id="labAsset"></select></label>
+          <label id="benchBox">Benchmark<select id="labBench"></select></label>
+        </div>
+        <div id="inputs"></div>
+        <button id="compute" class="blue wide">Run backtest</button>
+      </form>
+      <div id="labNotes"></div>
+      <button id="exportWatch">Export filtered watchlist</button>
+    </aside>
+    <div class="labBody">
+      <div class="row labHeader">
+        <div><h1 id="study"></h1><p id="provenance"></p></div>
+        <div class="spacer"></div>
+        <button id="reportCsv" disabled>CSV</button><button id="snapshot" disabled>Save JSON</button>
+      </div>
+      <p id="labStatus" role="status" hidden></p>
+      <div id="output"></div>
+    </div>
+  </div>
+</section>

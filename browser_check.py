@@ -1,5 +1,6 @@
 """Local demo smoke test. Never logs in to a real broker."""
 
+import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -12,7 +13,7 @@ with sync_playwright() as p:
         "console", lambda msg: print(msg.text[:160]) if msg.type == "error" else None
     )
     page.set_default_timeout(5500)
-    page.goto("http://127.0.0.1:8877/")
+    page.goto(f"http://127.0.0.1:{os.getenv('DESK_DEV_PORT', '8877')}/")
     page.wait_for_timeout(850)
     folder = Path(__file__).parent / ".cache"
     folder.mkdir(exist_ok=True)

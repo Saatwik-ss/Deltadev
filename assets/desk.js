@@ -2,6 +2,7 @@ import "./icons.js"
 import { chart } from "./chart.js"
 import { positions } from "./paper.js"
 import * as demo from "./demo.js"
+import { openLab, recordFill } from "./research.js"
 
 const $ = (id) => document.getElementById(id)
 const csrf = document.querySelector("[name=csrfmiddlewaretoken]").value
@@ -629,7 +630,7 @@ $("scopes").onclick = (e) => {
   if (b) switchScope(b.dataset.scope)
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "/" && e.target.tagName !== "INPUT" && !$("dialog").open) {
+  if (view === "market" && e.key === "/" && e.target.tagName !== "INPUT" && !$("dialog").open) {
     e.preventDefault()
     $("filter").focus()
     $("filter").select()
@@ -816,7 +817,7 @@ async function switchScope(next) {
   if (connected()) scheduleScrollQuotes(120)
 }
 async function poll(id) {
-  if (id !== cycle) return
+  if (id !== cycle || view === "research") return
   let panel = ""
   const s = selected,
     remote = connected()
@@ -1061,6 +1062,7 @@ $("review").onclick = async () => {
             lots,
             time: ist(Date.now()),
           })
+          recordFill(local.at(-1), user, prices[s.symbol]?.price)
           mark[s.symbol] = Number(summary.price)
           notice("Paper fill saved in this tab.")
         }
@@ -1074,15 +1076,30 @@ $("review").onclick = async () => {
   }
 }
 function navigate(next) {
+  if (next === "research" && !selected) {
+    notice("Wait for the market directory to load before starting research.")
+    return
+  }
   view = next
   document
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("on", b.dataset.view === view))
   $("market").hidden = view !== "market"
-  $("ledger").hidden = view === "market"
+  $("research").hidden = view !== "research"
+  $("ledger").hidden = view === "market" || view === "research"
   $("chart").classList.remove("full")
   $("records").textContent = ""
-  if (view === "market") lower(tab)
+  if (view === "research") {
+    $("feed").textContent = "Research · Read only · No orders sent"
+    openLab({
+      api, user, selected, title, iso,
+      index: optionIndex(),
+      expiry: $("expiry").value,
+      items: [...extra, ...(catalog.all || [])],
+      watch: filtered,
+      prices,
+    })
+  } else if (view === "market") lower(tab)
   else {
     $("ledgerTitle").textContent = view[0].toUpperCase() + view.slice(1)
     $("bookMode").hidden = !connected() || view === "holdings"

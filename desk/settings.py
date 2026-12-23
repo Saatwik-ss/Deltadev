@@ -24,7 +24,7 @@ VAULT_KEY = secret("BROKER_ENCRYPTION_KEY")
 if _session_secret == VAULT_KEY:
     raise ImproperlyConfigured("Use distinct deployment secrets")
 DOMAIN = (
-    "127.0.0.1:8877"
+    f"127.0.0.1:{int(os.getenv('DESK_DEV_PORT', '8877'))}"
     if DEV
     else os.getenv("DESK_DOMAIN") or os.environ["RENDER_EXTERNAL_HOSTNAME"]
 )

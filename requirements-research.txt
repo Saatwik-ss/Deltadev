@@ -1,0 +1,10 @@
+-r requirements.txt
+openbb[routers]==5.0.0
+openbb-core==2.0.1
+openbb-cli==2.0.1
+openbb-mcp-server==2.0.1
+openbb-platform-api==2.0.1
+openbb-charting==4.0.0
+fastmcp-slim==4.2.11
+yfinance==1.9.0
+-e .

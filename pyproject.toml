@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deltadesk-research"
+version = "1.0.0"
+description = "Replay DeltaDesk research snapshots in OpenBB"
+requires-python = ">=3.11.5"
+dependencies = ["numpy==2.4.6", "scipy==1.17.1", "openbb-core>=2.0.1,<3"]
+
+[project.entry-points.openbb_core_extension]
+deltadesk = "desk.extension:router"
+
+[tool.setuptools]
+packages = ["desk"]

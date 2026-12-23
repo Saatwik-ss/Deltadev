@@ -20,6 +20,8 @@ gunicorn==27.0.1
     # via -r requirements.in
 idna==3.22
     # via requests
+numpy==2.4.6
+    # via scipy, -r requirements.in
 psycopg==3.3.11
     # via -r requirements.in
 psycopg-binary==3.3.11 ; implementation_name != 'pypy'
@@ -29,6 +31,8 @@ pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementati
 pyotp==2.12.5
     # via -r requirements.in
 requests==2.34.2
+    # via -r requirements.in
+scipy==1.17.1
     # via -r requirements.in
 sqlparse==0.6.1
     # via django

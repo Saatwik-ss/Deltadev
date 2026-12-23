@@ -207,6 +207,7 @@ def handle(request, path):
         return {
             "configured": configured(),
             "connected": bool(g),
+            "journalScope": digest("journal", g.key) if g else "demo",
             "suffix": auth["suffix"] if g else "",
             "policy": orders.policy() if g else None,
             "armedUntil": g.armed_until.isoformat() if g and g.armed_until else None,

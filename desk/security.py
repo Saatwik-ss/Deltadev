@@ -89,9 +89,16 @@ class Boundary:
         if response.status_code >= 500:
             audit.error("request_failure")
         response["Cache-Control"] = "private, no-store"
-        response["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self'"
-        )
+        if request.path == "/charts/frame" and response.status_code == 200:
+            # Plotly injects its own styles. This document only contains the plot renderer.
+            response["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src data: blob:; base-uri 'none'; frame-ancestors 'self'; form-action 'none'"
+            )
+        else:
+            response["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self'"
+            )
         response["Permissions-Policy"] = (
             "camera=(), microphone=(), geolocation=(), payment=()"
         )
