@@ -45,7 +45,12 @@ def grant_for(request):
         return None
     g = Grant.objects.filter(pk=session, expires__gt=timezone.now()).first()
     if g and g.revision.startswith("u:"):
-        if g.revision == upstox.config()[1]:
+        expected = (
+            upstox.analytics_config()[1]
+            if g.revision.startswith("u:a:")
+            else upstox.config()[1]
+        )
+        if g.revision == expected:
             return g
         feed.disconnect(session)
         return None
@@ -62,7 +67,7 @@ def disconnect(request):
     rotate_token(request)
 
 
-def setup(request, data):
+def verify_owner(request, data):
     seed = os.getenv("OWNER_TOTP_SECRET")
     if not seed:
         raise Refused("Owner setup is disabled.", 403)
@@ -77,6 +82,10 @@ def setup(request, data):
         audit.warning("owner_denied")
         raise Refused("Owner verification failed.", 403)
     limit("otp", otp, 1, 60)
+
+
+def setup(request, data):
+    verify_owner(request, data)
     cid = string(data, "id", 64)
     sec = string(data, "secret", 256)
     if not re.fullmatch(r"[A-Za-z0-9_-]{5,64}", cid) or not re.fullmatch(
@@ -96,6 +105,39 @@ def setup(request, data):
     disconnect(request)
     audit.info("owner_app_rotated")
     return {"saved": True}
+
+
+def connect_upstox_analytics(request, data):
+    app, revision = upstox.analytics_config()
+    if not app:
+        raise Refused("Upstox Analytics Token is not configured.", 503)
+    verify_owner(request, data)
+    owner = digest("upstox-owner", app["owner"])
+    suffix = app["owner"][-3:] if app["has_owner"] else "API"
+    disconnect(request)
+    key = secrets.token_hex(32)
+    expires = timezone.now() + timedelta(hours=8)
+    for old in Grant.objects.filter(owner=owner):
+        feed.disconnect(old.key)
+        old.delete()
+    Grant.objects.create(
+        key=key,
+        owner=owner,
+        sealed=sealed(
+            {
+                "provider": "Upstox",
+                "token": app["token"],
+                "mode": "analytics",
+                "suffix": suffix,
+            },
+            key + owner,
+        ),
+        expires=expires,
+        revision=revision,
+    )
+    request.session["connection"] = key
+    audit.info("upstox_analytics_connected")
+    return {"connected": True}
 
 
 def string(data, key, size):
@@ -202,6 +244,9 @@ def home(request):
             "setup": bool(os.getenv("OWNER_TOTP_SECRET")),
             "callback": settings.ORIGIN + "/oauth/callback",
             "upstox_key_end": client[-4:] if len(client) >= 8 else "",
+            "upstox_analytics": bool(
+                upstox.analytics_config()[0] and os.getenv("OWNER_TOTP_SECRET")
+            ),
         },
     )
 
@@ -224,6 +269,7 @@ def handle(request, path):
         "cancel",
         "signals",
         "index-ticks",
+        "upstox-analytics",
     }
     if request.method != ("POST" if write else "GET"):
         raise Refused("Invalid method.", 405)
@@ -236,6 +282,8 @@ def handle(request, path):
         return {"ok": True}
     if path == "setup":
         return setup(request, data)
+    if path == "upstox-analytics":
+        return connect_upstox_analytics(request, data)
     if path == "login":
         limit(
             "login", request.session.session_key or request.META.get("REMOTE_ADDR"), 6
@@ -261,6 +309,10 @@ def handle(request, path):
         return {
             "configured": configured(),
             "upstox": bool(upstox.config()[0]),
+            "upstoxAnalytics": bool(
+                upstox.analytics_config()[0] and os.getenv("OWNER_TOTP_SECRET")
+            ),
+            "upstoxMode": auth.get("mode", "oauth") if g and broker is upstox else None,
             "broker": "Upstox" if broker is upstox else "FYERS",
             "connected": bool(g),
             "journalScope": digest("journal", g.key) if g else "demo",
@@ -298,6 +350,12 @@ def handle(request, path):
     if path == "options":
         return broker.options(auth, data.get("symbol"), data.get("expiry", ""))
     if path in ("orders", "positions", "holdings"):
+        if broker is upstox and auth.get("mode") == "analytics":
+            return {
+                "rows": [],
+                "mine": [],
+                "disabled": "Market data only — account APIs require a static IP in Upstox.",
+            }
         own = (
             Order.objects.filter(
                 owner=g.owner, sent__date=fyers.now().date(), state="submitted"

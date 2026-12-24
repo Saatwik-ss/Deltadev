@@ -505,7 +505,7 @@ export function showSignals(ctx, exportsFor) {
     $("output").innerHTML =
       "<h2>Waiting for a broker</h2><p>" +
       esc(
-        ctx.user.configured || ctx.user.upstox
+        ctx.user.configured || ctx.user.upstox || ctx.user.upstoxAnalytics
           ? "Sign in through the terminal to receive exchange ticks and reconcile today’s executions."
           : "This deployment has no broker app configured. Set up the broker connection in the README before signing in.",
       ) +

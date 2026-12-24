@@ -185,20 +185,28 @@ function settings() {
   $("brokerChoice").hidden = connected()
   select.value = connected()
     ? provider()
-    : user.upstox && !user.configured
+    : (user.upstox || user.upstoxAnalytics) && !user.configured
       ? "Upstox"
       : "FYERS"
   function describe() {
     const up = select.value === "Upstox"
+    const analytics = up && user.upstoxAnalytics
+    const connectedAnalytics = connected() && up && user.upstoxMode === "analytics"
     $("upstoxSetup").hidden = !up || connected()
+    if ($("upstoxOauth")) $("upstoxOauth").hidden = !up || connected() || (analytics && !user.upstox)
     const available = up ? user.upstox : user.configured
     $("detailsText").textContent = connected()
       ? "Connected to " +
         provider() +
+        (connectedAnalytics ? " Analytics" : "") +
         " •" +
         user.suffix +
         ". " +
-        (up ? "Read-only access and paper trading. " : "") +
+        (connectedAnalytics
+          ? "Market data and research only; orders stay simulated and account views are skipped. "
+          : up
+            ? "Read-only access and paper trading. "
+            : "") +
         "Disconnect to switch brokers."
       : available
         ? "Sign in on " +
@@ -207,9 +215,12 @@ function settings() {
           (up
             ? "Live data, research and account reads only. Orders stay simulated."
             : "Your password and PIN stay with FYERS.")
-        : up
-          ? "Set UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET and UPSTOX_OWNER_ID on the server. Register the redirect URL below in your Upstox app."
-          : "Configure a FYERS app on the server to sign in."
+        : analytics
+          ? "Enter owner credentials and authenticator code below to connect read-only Upstox market data."
+          : up
+            ? "Set UPSTOX_ANALYTICS_TOKEN + OWNER_TOTP_SECRET (market data only), or UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET and UPSTOX_OWNER_ID on the server."
+            : "Configure a FYERS app on the server to sign in."
+    $("authBtn").hidden = up && !connected() && !user.upstox && analytics
     $("authBtn").disabled = !connected() && !available
     $("authBtn").textContent = connected()
       ? "Disconnect"
@@ -270,6 +281,18 @@ function settings() {
       }
     }
   }
+  if ($("upstoxAnalytics"))
+    $("upstoxAnalytics").onsubmit = async (e) => {
+      e.preventDefault()
+      const form = e.currentTarget
+      try {
+        await api("upstox-analytics", Object.fromEntries(new FormData(form)))
+        location.replace("/")
+      } catch (err) {
+        form.reset()
+        issue(err)
+      }
+    }
   if ($("setup"))
     $("setup").onsubmit = async (e) => {
       e.preventDefault()
@@ -1360,7 +1383,8 @@ function navigate(next) {
   } else if (view === "market") lower(tab)
   else {
     $("ledgerTitle").textContent = view[0].toUpperCase() + view.slice(1)
-    $("bookMode").hidden = !connected() || view === "holdings"
+    $("bookMode").hidden =
+      !connected() || view === "holdings" || user.upstoxMode === "analytics"
     $("bookMode").textContent = account ? "Show paper" : "Show " + provider()
   }
   restart()
@@ -1375,6 +1399,10 @@ async function ledger(id) {
   }
   const result = remote ? await api(view, undefined, () => id === cycle) : null
   if (id !== cycle) return
+  if (remote && result.disabled) {
+    $("records").innerHTML = "<p>" + safe(result.disabled) + "</p>"
+    return
+  }
   let rows, head
   if (remote) {
     head = orders

@@ -338,6 +338,13 @@ def match_fills(fills, calls):
 
 
 def trade_book(grant, auth, now):
+    if auth.get("provider") == "Upstox" and auth.get("mode") == "analytics":
+        return {
+            "rows": [],
+            "skipped": 0,
+            "error": "Trade book skipped in Upstox Analytics mode (market data only).",
+            "asOf": None,
+        }
     day = now.date()
     stamp = int(now.timestamp())
     context = f"trades:{grant.owner}:{day}"

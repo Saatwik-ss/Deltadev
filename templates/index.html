@@ -55,9 +55,17 @@
 <dialog id="dialog"><div class="row pad"><h2 id="title"></h2><div class="spacer"></div><button aria-label="Close" id="close"><i data-icon="close"></i></button></div><div id="body"></div><p role="alert" id="error"></p></dialog>
 <template id="account"><p id="detailsText"></p><label id="brokerChoice">Broker<select id="brokerSelect"><option>FYERS</option><option>Upstox</option></select></label>
 <div id="upstoxSetup" hidden>
+{% if upstox_analytics %}<details open><summary>Owner · Upstox Analytics Token</summary><p>Connect read-only market data and live signals. Portfolio, holdings, orders and trade book are skipped.</p>
+<form id="upstoxAnalytics" autocomplete="off">
+<label>Owner username<input name="username" required></label>
+<label>Owner password<input type="password" name="password" required></label>
+<label>Authenticator code<input name="otp" inputmode="numeric" pattern="[0-9]{6}" required></label>
+<button class="blue wide">Connect with Analytics Token</button></form></details>{% endif %}
+<div id="upstoxOauth">
 {% if upstox_key_end %}<p>Configured Upstox API key ends in <strong>{{ upstox_key_end }}</strong>.</p>{% endif %}
 <label>Redirect URL for this Upstox app<input id="upstoxCallback" readonly value="{{ callback }}"></label>
 <button type="button" id="copyCallback" class="wide">Copy redirect URL</button>
+</div>
 </div>
 <button class="blue wide" id="authBtn"></button><button class="wide" id="toggle"></button>
 {% if setup %}<details><summary>Owner · FYERS application keys</summary><p>Owner-only setup. Use your registered app and the exact callback below. Saving signs out all connected accounts.</p><code>{{ callback }}</code>

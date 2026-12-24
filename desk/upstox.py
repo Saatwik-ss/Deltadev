@@ -38,6 +38,21 @@ def config():
     )[:60]
 
 
+def analytics_config():
+    token, owner = (
+        os.getenv("UPSTOX_" + k, "").strip().strip('"\'').strip()
+        for k in ("ANALYTICS_TOKEN", "OWNER_ID")
+    )
+    if not token:
+        return None, ""
+    uid = owner or "analytics"
+    return {
+        "token": token,
+        "owner": uid,
+        "has_owner": bool(owner),
+    }, "u:a:" + digest("upstox-analytics", json.dumps([token, uid]))[:60]
+
+
 def exchange(app, code):
     r = requests.post(
         HOST + "/v2/login/authorization/token",
@@ -362,6 +377,8 @@ def options(auth, symbol, expiry):
 
 
 def portfolio(auth, view):
+    if auth.get("mode") == "analytics":
+        raise Refused("Upstox Analytics Token is configured for market data only.", 403)
     route = {
         "positions": "portfolio/short-term-positions",
         "holdings": "portfolio/long-term-holdings",
@@ -390,6 +407,8 @@ def portfolio(auth, view):
 
 
 def trades(auth):
+    if auth.get("mode") == "analytics":
+        raise Refused("Upstox Analytics Token is configured for market data only.", 403)
     data, _ = get(
         auth, "/v2/order/trades/get-trades-for-day", None, "/api/v3/tradebook"
     )

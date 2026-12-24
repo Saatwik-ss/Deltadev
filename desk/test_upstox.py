@@ -8,11 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+import pyotp
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
-from . import broker_reads, feed, fyers, tests, upstox, upstox_feed
+from . import broker_reads, feed, fyers, signals, tests, upstox, upstox_feed
 
 AUTH = {"provider": "Upstox", "owner": "fixture", "token": "synthetic"}
 NIFTY, BANK = fyers.INDEXES
@@ -111,6 +113,88 @@ class UpstoxSession(TestCase):
         self.assertIn("upstox_owner_mismatch", output)
         self.assertNotIn("OTHER", output)
         self.assertNotIn("tok-secret", output)
+
+    def test_analytics_token_is_owner_gated_and_market_data_only(self):
+        tests.Hosted.setUp(self)
+        seed = pyotp.random_base32()
+        user = get_user_model().objects.create_superuser(
+            "owner", password="testing-only-very-long"
+        )
+        self.enterContext(
+            patch.dict(
+                "os.environ",
+                UPSTOX_ANALYTICS_TOKEN=' "ana-secret-token"\n',
+                UPSTOX_OWNER_ID=' "U123"\n',
+                OWNER_TOTP_SECRET=seed,
+                FYERS_MODE="off",
+            )
+        )
+        c = self.client
+        page = c.get("/")
+        self.assertContains(page, 'id="upstoxAnalytics"')
+        self.assertNotContains(page, "ana-secret-token")
+        status = c.get("/api/status").json()
+        self.assertTrue(status["upstoxAnalytics"])
+        self.assertFalse(status["connected"])
+        payload = {
+            "username": user.username,
+            "password": "testing-only-very-long",
+            "otp": "000000",
+        }
+        self.assertEqual(self.post(c, "upstox-analytics", payload).status_code, 403)
+        payload["otp"] = pyotp.TOTP(seed).now()
+        with self.assertLogs("desk.audit", level="INFO") as logs:
+            res = self.post(c, "upstox-analytics", payload)
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn("ana-secret-token", "\n".join(logs.output))
+        status = c.get("/api/status").json()
+        self.assertTrue(status["connected"])
+        self.assertEqual(status["broker"], "Upstox")
+        self.assertEqual(status["upstoxMode"], "analytics")
+        self.assertEqual(status["suffix"], "123")
+        self.assertNotIn("ana-secret-token", str(status))
+        with patch("requests.get") as http:
+            for path in ("orders", "positions", "holdings"):
+                body = c.get("/api/" + path).json()
+                self.assertEqual(body["rows"], [])
+                self.assertIn("static IP", body["disabled"])
+            book = signals.trade_book(
+                None,
+                {"provider": "Upstox", "mode": "analytics", "token": "ana-secret-token"},
+                fyers.now(),
+            )
+            self.assertEqual(book["rows"], [])
+            self.assertIn("skipped", book["error"].lower())
+            http.assert_not_called()
+        for path in ("arm", "preview", "send", "cancel"):
+            self.assertEqual(
+                self.post(c, path, {}).json()["error"], "Upstox is read-only."
+            )
+        with self.assertRaises(upstox.Refused):
+            upstox.portfolio({"mode": "analytics"}, "holdings")
+        with self.assertRaises(upstox.Refused):
+            upstox.trades({"mode": "analytics"})
+        self.post(c, "logout", {})
+        self.assertFalse(c.get("/api/status").json()["connected"])
+
+    def test_analytics_token_requires_totp_secret(self):
+        tests.Hosted.setUp(self)
+        with patch.dict(
+            "os.environ",
+            {"UPSTOX_ANALYTICS_TOKEN": "ana-secret-token", "OWNER_TOTP_SECRET": ""},
+        ):
+            c = self.client
+            page = c.get("/")
+            self.assertNotContains(page, 'id="upstoxAnalytics"')
+            self.assertFalse(c.get("/api/status").json()["upstoxAnalytics"])
+            self.assertEqual(
+                self.post(
+                    c,
+                    "upstox-analytics",
+                    {"username": "x", "password": "y", "otp": "123456"},
+                ).status_code,
+                403,
+            )
 
 
 class UpstoxReads(SimpleTestCase):
