@@ -232,6 +232,55 @@ class UpstoxReads(SimpleTestCase):
             self.assertEqual(http.call_count, 2)
             self.assertIn("upstox", broker_reads.delays(AUTH))
 
+    def test_null_quote_fields_and_http_error_logging(self):
+        token = upstox.key(NIFTY)
+        with patch(
+            "requests.get",
+            return_value=Mock(
+                status_code=200,
+                json=lambda: {
+                    "status": "success",
+                    "data": {
+                        "idx": {
+                            "instrument_token": token,
+                            "ohlc": None,
+                            "last_price": 24000,
+                            "depth": None,
+                        },
+                        "empty": {
+                            "instrument_token": "OTHER",
+                            "ohlc": None,
+                            "last_price": None,
+                        },
+                    },
+                },
+            ),
+        ):
+            q = upstox.quotes(AUTH, [NIFTY])["quotes"][NIFTY]
+            self.assertEqual(q["price"], 24000)
+            self.assertIsNone(q["change"])
+            d = upstox.depth(AUTH, {"symbol": NIFTY})
+            self.assertEqual((d["bid"], d["ask"]), ([], []))
+        cache.clear()
+        with (
+            patch(
+                "requests.get",
+                return_value=Mock(
+                    status_code=403,
+                    headers={},
+                    json=lambda: {
+                        "errors": [{"errorCode": "UDAPI100050", "message": "secret"}]
+                    },
+                ),
+            ),
+            self.assertLogs("desk.audit", level="WARNING") as logs,
+        ):
+            with self.assertRaises(upstox.Refused):
+                upstox.get(AUTH, "/v2/market-quote/quotes")
+        output = "\n".join(logs.output)
+        self.assertIn("upstox_http_denied status=403 code=UDAPI100050", output)
+        self.assertNotIn("secret", output)
+
     def test_half_hour_limit(self):
         with (
             patch.dict(broker_reads.LIMITS, upstox=(2, 3, 4)),

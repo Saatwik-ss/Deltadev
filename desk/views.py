@@ -3,6 +3,7 @@ import os
 import re
 import secrets
 import time
+import traceback
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -393,11 +394,23 @@ def api(request, path):
         return JsonResponse({"error": e.message}, status=e.status)
     except (json.JSONDecodeError, UnicodeError):
         return JsonResponse({"error": "Invalid request."}, status=400)
-    except Exception:
-        audit.error("service_failure")
+    except Exception as exc:
+        safe_path = path if re.fullmatch(r"[a-z-]{1,32}", path) else "other"
+        frames = traceback.extract_tb(exc.__traceback__)
+        where = (
+            f"{os.path.basename(frames[-1].filename)}:{frames[-1].lineno}"
+            if frames
+            else "-"
+        )
+        audit.error(
+            "service_failure path=%s error=%s where=%s",
+            safe_path,
+            type(exc).__name__,
+            where,
+        )
         return JsonResponse(
             {
-                "error": "Service unavailable. Check FYERS directly before repeating any action."
+                "error": "Service unavailable. Check your broker directly before repeating any action."
             },
             status=503,
         )

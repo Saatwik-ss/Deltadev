@@ -53,6 +53,21 @@ def analytics_config():
     }, "u:a:" + digest("upstox-analytics", json.dumps([token, uid]))[:60]
 
 
+def _error_code(response):
+    try:
+        errors = response.json().get("errors") or []
+        raw = (
+            (errors[0].get("errorCode") or errors[0].get("error_code") or "")
+            if errors and isinstance(errors[0], dict)
+            else ""
+        )
+        if isinstance(raw, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", raw):
+            return raw
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return "unknown"
+
+
 def exchange(app, code):
     r = requests.post(
         HOST + "/v2/login/authorization/token",
@@ -68,19 +83,9 @@ def exchange(app, code):
         allow_redirects=False,
     )
     if r.status_code != 200:
-        err_code = "unknown"
-        try:
-            errors = r.json().get("errors") or []
-            raw = (
-                (errors[0].get("errorCode") or errors[0].get("error_code") or "")
-                if errors and isinstance(errors[0], dict)
-                else ""
-            )
-            if isinstance(raw, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", raw):
-                err_code = raw
-        except (ValueError, TypeError, AttributeError):
-            pass
-        audit.warning("upstox_token_denied status=%s code=%s", r.status_code, err_code)
+        audit.warning(
+            "upstox_token_denied status=%s code=%s", r.status_code, _error_code(r)
+        )
         raise Refused("Upstox authorization failed.", 401)
     data = r.json()
     if not data.get("access_token"):
@@ -106,8 +111,14 @@ def get(auth, path, params=None, cache_path=None):
         )
         broker_reads.check_response(r, "upstox")
         if r.status_code in (401, 403):
+            audit.warning(
+                "upstox_http_denied status=%s code=%s", r.status_code, _error_code(r)
+            )
             raise Refused("Check Upstox access and reconnect.", 401)
         if r.status_code != 200:
+            audit.warning(
+                "upstox_http_error status=%s code=%s", r.status_code, _error_code(r)
+            )
             raise Refused("Upstox data unavailable.", 502)
         body = r.json()
         if body.get("status") != "success":
@@ -258,8 +269,8 @@ def snapshots(auth, symbols):
     )
     return {
         keys[x["instrument_token"]]: x
-        for x in data.values()
-        if x.get("instrument_token") in keys
+        for x in (data or {}).values()
+        if isinstance(x, dict) and x.get("instrument_token") in keys
     }, stamp
 
 
@@ -267,7 +278,9 @@ def quotes(auth, symbols):
     data, stamp = snapshots(auth, symbols)
     values = {}
     for s, x in data.items():
-        o = x["ohlc"]
+        if x.get("last_price") is None:
+            continue
+        o = x.get("ohlc") or {}
         price = fyers.number(x["last_price"])
         base = o.get("close")
         values[s] = {
@@ -284,11 +297,16 @@ def quotes(auth, symbols):
 
 def depth(auth, item):
     data, stamp = snapshots(auth, [item["symbol"]])
-    x = data[item["symbol"]]
+    x = data.get(item["symbol"])
+    if not x or x.get("last_price") is None:
+        raise Refused("Upstox depth unavailable.", 502)
+    book = x.get("depth") or {}
 
     def levels(side):
         return [
-            [p["price"], p["quantity"]] for p in x["depth"][side][:5] if p["price"] > 0
+            [p["price"], p["quantity"]]
+            for p in (book.get(side) or [])[:5]
+            if p.get("price", 0) > 0
         ]
 
     return {
@@ -315,7 +333,7 @@ def history(auth, symbol, frame, days):
             None,
             "/data/history" if path.startswith("intraday/") else "up-history",
         )
-        return data["candles"]
+        return (data or {}).get("candles") or []
 
     rows = read(f"{route}/{today - timedelta(days=1)}/{today - timedelta(days=days)}")
     if today.weekday() < 5 and (now.hour, now.minute) >= (9, 15):
