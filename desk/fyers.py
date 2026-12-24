@@ -9,8 +9,6 @@ import threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import requests
-
 from . import broker_reads
 from .security import Refused
 
@@ -61,6 +59,8 @@ def call(path, auth=None, params=None, body=None, method=None):
 
 
 def _request(path, auth, params, body, method):
+    import requests
+
     headers = {"version": "3", "Accept": "application/json"}
     if auth:
         headers["Authorization"] = auth["id"] + ":" + auth["token"]
@@ -156,6 +156,8 @@ def parse(raw, segment, day):
 
 
 def _download(segment):
+    import requests
+
     response = requests.get(
         "https://public.fyers.in/sym_details/" + segment + ".csv",
         timeout=(4, 18),

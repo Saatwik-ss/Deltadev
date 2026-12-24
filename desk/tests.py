@@ -8,11 +8,34 @@ from urllib.parse import parse_qs, urlsplit
 import pyotp
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from . import fyers
 from .models import BrokerApp, Grant, Order
+
+
+class Startup(TestCase):
+    @override_settings(DEV=False, SECURE_SSL_REDIRECT=True, DOMAIN="testserver")
+    def test_render_probe_needs_no_redirect_session_or_database(self):
+        with self.assertNumQueries(0):
+            response = self.client.get("/readyz")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"ok": True})
+        self.assertFalse(response.cookies)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(self.client.get("/").status_code, 301)
+
+    def test_database_probe_still_checks_connectivity(self):
+        with self.assertNumQueries(1):
+            self.assertEqual(self.client.get("/healthz").json(), {"ok": True})
+
+    def test_navigation_worker_served_at_root(self):
+        with self.assertNumQueries(0):
+            response = self.client.get("/wake.js")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("javascript", response["Content-Type"])
+            self.assertIn(b"respondWith", b"".join(response.streaming_content))
 
 
 class Hosted(TestCase):

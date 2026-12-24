@@ -5,7 +5,6 @@ import re
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 
-import numpy as np
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
@@ -81,6 +80,9 @@ def minute_bars(auth, symbol, now):
 
 def fit(bars, minute):
     """Fit a ridge model on intraday-only windows without crossing any missing bar."""
+    # The ASGI socket also imports this module for the market clock at boot.
+    import numpy as np
+
     times = np.array(sorted(t for t in bars if t < minute)[-1200:])
     if len(times) < 85 or times[-1] != minute - 60:
         return None

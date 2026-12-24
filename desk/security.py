@@ -69,7 +69,7 @@ class Boundary:
 
     def __call__(self, request):
         if (
-            request.path != "/healthz"
+            request.path not in ("/healthz", "/readyz")
             and not settings.DEV
             and request.get_host() != settings.DOMAIN
         ):

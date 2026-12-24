@@ -1,0 +1,56 @@
+# Reference for the existing Deltadev web service. Supply secrets in Render.
+version: "1"
+projects:
+- name: My project
+  environments:
+  - name: Production
+    services:
+    - type: web
+      name: Deltadev
+      runtime: python
+      repo: https://github.com/Saatwik-ss/Deltadev
+      plan: free
+      envVars:
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      - key: DJANGO_SUPERUSER_EMAIL
+        sync: false
+      - key: DJANGO_SUPERUSER_USERNAME
+        sync: false
+      - key: OWNER_TOTP_SECRET
+        sync: false
+      - key: UPSTOX_ANALYTICS_TOKEN
+        sync: false
+      - key: UPSTOX_OWNER_ID
+        sync: false
+      - key: UPSTOX_CLIENT_SECRET
+        sync: false
+      - key: UPSTOX_CLIENT_ID
+        sync: false
+      - key: FYERS_MODE
+        sync: false
+      - key: FYERS_OWNER_ID
+        sync: false
+      - key: WEB_CONCURRENCY
+        sync: false
+      - key: LIVE_TRADING
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: FYERS_APP_SECRET
+        sync: false
+      - key: FYERS_CLIENT_ID
+        sync: false
+      - key: BROKER_ENCRYPTION_KEY
+        sync: false
+      - key: DJANGO_SECRET_KEY
+        sync: false
+      region: singapore
+      buildCommand: pip install -r requirements.txt && python manage.py collectstatic
+        --noinput && python manage.py check --deploy && (python manage.py createsuperuser
+        --noinput || true)
+      startCommand: python -m uvicorn desk.asgi:application --host 0.0.0.0 --port
+        "$PORT" --workers 1 --ws websockets-sansio --ws-max-size 4096 --lifespan off
+        --no-access-log
+      healthCheckPath: /readyz
+      autoDeployTrigger: commit

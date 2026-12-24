@@ -163,15 +163,23 @@ For local verification run `python manage.py test` and `python openbb_check.py` 
 
 ## DeltaDesk on Render
 
-This is a standalone FYERS web service. Deploy the supplied ZIP contents from a **private** repository with `render.yaml` at its root and this directory named `hosted`. The local Windows terminal and research directories are not part of this deployment.
+The [Blueprint](render.yaml) describes the existing free Python web service in Singapore. It runs a single Uvicorn worker from the repository root. PostgreSQL is supplied separately through `DATABASE_URL`. All environment values stay in Render.
 
-## 1. Publish the demo first
+## 1. Deploy and verify the service
 
-1. Extract the ZIP and upload the extracted files to a new private Git repository. Keep the directory structure and dotfiles. Do not upload local environments, a database, credentials, or private market data.
-2. In Render choose **New → Blueprint**, connect the repository, select the branch and review [the Blueprint](../render.yaml). It provisions a **paid** Starter web service and Basic PostgreSQL in Singapore. Review pricing and region before confirming. Automatic deployment is off. The default release has simulated data and paper fills only.
-3. Open the generated HTTPS URL. Check `/healthz` returns a successful database check and `/api/status` shows no connection. Verify the stock search, chart, depth, paper order and ledger. Failed health checks, authentication or price requests do not authorize trades.
-4. Keep `DJANGO_SECRET_KEY` and `BROKER_ENCRYPTION_KEY` private, stable, backed up securely and different. Render generates them on first deploy. Do not regenerate these values on routine deploys. The second key protects application credentials, broker tokens and stable account identifiers. Changing it requires planned re-encryption and migration of account history. Loss of the key prevents recovery of stored credentials.
+1. For the existing service, deploy the connected branch and set **Settings → Health Checks → Health Check Path** to `/readyz` after the route is live. Services managed manually need this setting in the dashboard even when the repository includes a Blueprint.
+2. For a fresh installation, configure PostgreSQL and run `python manage.py migrate` against the intended database before first use. Start with `FYERS_MODE=off` and `LIVE_TRADING=off`. Keep local environments, credentials and private data out of source control.
+3. Check `/readyz` for an HTTP 200 from Django, then `/healthz` for database connectivity. Open the homepage in a fresh browser session and confirm `/api/status` shows no connection. Verify stock search, the chart and the paper ledger.
+4. Keep `DJANGO_SECRET_KEY` and `BROKER_ENCRYPTION_KEY` private, stable, backed up securely and different. Do not regenerate these values on routine deploys. The second key protects application credentials, broker tokens and stable account identifiers. Changing it requires planned re-encryption and migration of account history. Loss of the key prevents recovery of stored credentials.
 5. For a custom domain, configure TLS and set `DESK_DOMAIN` to the exact hostname without scheme, slash or port. Use a single canonical host. HTTPS, host checks, session cookies, OAuth and CSRF all depend on that hostname.
+
+### Waking from idle
+
+[Render Free](https://render.com/docs/free#spinning-down-on-idle) sleeps after 15 minutes without inbound traffic. A new visit can take about a minute. The [HTTP probe](https://render.com/docs/health-checks) checks Django without opening a database connection on every probe. Use `/healthz` separately to diagnose database problems.
+
+After a successful visit on `*.onrender.com`, browsers supporting service workers can retry a plain `GET /` navigation on 502 or 504. The worker waits a total of at most 60 seconds between retries and never stores responses. It leaves API requests, query strings, OAuth callbacks and order actions alone. Run `node --test tests/wake.test.cjs` for the retry tests.
+
+For a cold-start check, close active terminal tabs and wait for shutdown in Render's logs. Open the homepage first, then check both probes. If a gateway error persists, record the request ID and time and compare them with the Uvicorn startup messages in Render.
 
 ## 2. Choose a FYERS app
 
@@ -184,7 +192,7 @@ Select **one** of the following ways to configure the app. Use Render's environm
 - **Render secrets.** Set `FYERS_CLIENT_ID` to the full app ID and `FYERS_APP_SECRET` to the registered app secret. This avoids enabling web configuration.
 - **Owner web form.** In Render Shell run `python manage.py createsuperuser`. Choose a strong unique password. Generate a random base32 TOTP seed in a trusted password manager, enroll your authenticator and set `OWNER_TOTP_SECRET` in Render. Open Settings → Owner · FYERS application keys and enter the owner username, password, current six-digit code, app ID and app secret. The site encrypts the app credentials in PostgreSQL using AES-GCM. Five owner attempts are allowed per 15-minute bucket. Disable the form after setup by removing `OWNER_TOTP_SECRET`. Saved app settings override environment app keys and replacing them invalidates existing grants. No Django admin site is exposed.
 
-For an approved public app, set `FYERS_MODE=partner`. For a private single-user deployment, set `FYERS_MODE=personal` and `FYERS_OWNER_ID` to the owner's exact FYERS profile ID. Other accounts will be refused. The default `off` disables broker access. The Blueprint starts both feature flags off; review their values on every Blueprint sync. Restart or redeploy after changes.
+For an approved public app, set `FYERS_MODE=partner`. For a private single-user deployment, set `FYERS_MODE=personal` and `FYERS_OWNER_ID` to the owner's exact FYERS profile ID. Other accounts will be refused. The default `off` disables FYERS access. Review the environment values in Render on every Blueprint sync. Restart or redeploy after changes.
 
 ## 3. Validate account data before trading
 

@@ -1547,3 +1547,9 @@ async function boot() {
   }
 }
 boot()
+
+// A sleeping Render instance can return a gateway error before Django starts.
+// Registration is optional and must never block startup or broker access.
+if (location.hostname.endsWith(".onrender.com") && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/wake.js").catch(() => {})
+}

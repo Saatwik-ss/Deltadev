@@ -8,7 +8,6 @@ import threading
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
-import requests
 from django.conf import settings
 
 from . import broker_reads, fyers
@@ -69,6 +68,8 @@ def _error_code(response):
 
 
 def exchange(app, code):
+    import requests
+
     r = requests.post(
         HOST + "/v2/login/authorization/token",
         headers={"Accept": "application/json"},
@@ -99,6 +100,8 @@ def exchange(app, code):
 
 def get(auth, path, params=None, cache_path=None):
     def fetch():
+        import requests
+
         r = requests.get(
             HOST + path,
             params=params,
@@ -148,6 +151,8 @@ def directory(segment):
         venue = segment[:3]
 
         def fetch():
+            import requests
+
             name = venue
             r = requests.get(
                 f"https://assets.upstox.com/market-quote/instruments/exchange/{name}.json.gz",

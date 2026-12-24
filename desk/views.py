@@ -15,7 +15,7 @@ from django.http import JsonResponse
 from django.middleware.csrf import rotate_token
 from django.shortcuts import redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_safe
 
 from . import broker_reads, feed, fyers, orders, upstox
 from .models import BrokerApp, Grant, Order
@@ -250,6 +250,13 @@ def home(request):
             ),
         },
     )
+
+
+@require_safe
+def ready(request):
+    # Render probes every few seconds. Keep the database check at /healthz
+    # separate so a sleeping Postgres instance cannot cause a restart loop.
+    return JsonResponse({"ok": True})
 
 
 def health(request):
