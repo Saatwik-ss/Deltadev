@@ -17,8 +17,11 @@ def main():
     from fyers_apiv3.FyersWebsocket.data_ws import FyersDataSocket
 
     config = json.loads(sys.stdin.readline())
-    symbols = config["symbols"]
+    symbols = set(config["symbols"])
     stopped = threading.Event()
+    ready = threading.Event()
+    changed = threading.Event()
+    desired = symbols
 
     def emit(message):
         if not isinstance(message, dict) or message.get("symbol") not in symbols:
@@ -32,7 +35,8 @@ def main():
             print(json.dumps([message["symbol"], stamp, price]), file=wire, flush=True)
 
     def connected():
-        socket.subscribe(symbols=symbols, data_type="SymbolUpdate")
+        socket.subscribe(symbols=sorted(symbols), data_type="SymbolUpdate")
+        ready.set()
 
     def stop(*_):
         stopped.set()
@@ -49,12 +53,32 @@ def main():
         on_close=stop,
     )
 
-    # EOF or a stop byte ends the feed even if the web process goes away.
+    # Read changes separately so SDK symbol resolution cannot hide a parent exit.
     def watch_parent():
-        sys.stdin.read(1)
-        os._exit(0)
+        nonlocal desired
+        try:
+            for line in sys.stdin:
+                desired = set(json.loads(line))
+                changed.set()
+        finally:
+            os._exit(0)
+
+    def update():
+        nonlocal symbols
+        ready.wait()
+        while not stopped.is_set():
+            changed.wait()
+            changed.clear()
+            requested = desired
+            remove, add = symbols - requested, requested - symbols
+            symbols = requested
+            if remove:
+                socket.unsubscribe(symbols=sorted(remove), data_type="SymbolUpdate")
+            if add:
+                socket.subscribe(symbols=sorted(add), data_type="SymbolUpdate")
 
     threading.Thread(target=watch_parent, daemon=True).start()
+    threading.Thread(target=update, daemon=True).start()
     socket.connect()
     stopped.wait()
     os._exit(0)

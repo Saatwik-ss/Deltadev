@@ -10,7 +10,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
 
-from . import feed, fyers
+from . import broker_reads, feed, fyers
 from .models import ExecutionDay, Grant, IndexCall, Order
 from .security import Refused, sealed, unseal
 
@@ -27,6 +27,23 @@ def market_minute(moment):
         moment.weekday() < 5
         and MARKET_OPEN <= moment.hour * 60 + moment.minute < MARKET_CLOSE
     )
+
+
+def latest_ticks(grant):
+    """Cheap foreground refresh. No history, training, account book or order calls."""
+    now = fyers.now()
+    stamp = int(now.timestamp())
+    # Avoid writing a database counter on every display tick. Allow multiple tabs.
+    key = f"dd-marks-{grant.key}-{stamp // 10}"
+    cache.add(key, 0, 20)
+    if cache.incr(key) > 40:
+        raise Refused("Too many quote refreshes. Close extra tabs.", 429)
+    trading = market_minute(now)
+    return {
+        "asOf": stamp,
+        "marketOpen": trading,
+        "ticks": feed.latest(grant.key, stamp, MAX_AGE) if trading else {},
+    }
 
 
 def minute_bars(auth, symbol, now):
@@ -330,10 +347,15 @@ def trade_book(grant, auth, now):
                 defaults={"sealed": sealed(data, context), "fetched": stamp},
             )
             cache.delete(key + "-error")
+        except broker_reads.Throttled:
+            cache.delete(f"{key}-{stamp // due}")
+            cache.set(key + "-error", True, due)
         except (Refused, KeyError, ValueError, TypeError, OSError):
             cache.set(key + "-error", True, due)
     if cache.get(key + "-error"):
         error = "Trade book unavailable. Check FYERS permissions. Last successful fills retained."
+        if "account" in broker_reads.delays(auth):
+            error = "Trade book rate limited. Retaining the last successful fills."
     data = unseal(saved.sealed, context) if saved else {"rows": [], "skipped": 0}
     return {**data, "error": error, "asOf": saved.fetched if saved else None}
 
@@ -372,6 +394,12 @@ def refresh(grant, auth, symbol, moment):
         if trading:
             estimate = fit(bars, minute)
         delay = 60 if minute - 60 in bars else 10
+    except broker_reads.Throttled:
+        return {
+            "minute": minute,
+            "estimate": None,
+            "error": "Waiting for FYERS history",
+        }
     except (
         Refused,
         ValueError,
@@ -400,7 +428,7 @@ def monitor(grant, auth):
     if market_minute(started):
         feed.snapshot(grant, auth)
     else:
-        feed.disconnect(grant.key)
+        feed.disconnect(grant.key, revoked=False)
     history = {s: refresh(grant, auth, s, started) for s in fyers.INDEXES}
     book = trade_book(grant, auth, started)
     now = fyers.now()
@@ -459,6 +487,7 @@ def monitor(grant, auth):
     )
     return {
         "asOf": stamp,
+        "retry": broker_reads.delays(auth),
         "feed": connection,
         "marketOpen": market_minute(now),
         "indices": instruments,

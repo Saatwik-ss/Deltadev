@@ -13,18 +13,29 @@ import {
   resetPlots,
 } from "./research-ui.js"
 
+import { watchResearch, requestReport } from "./stream.js"
+
 let context,
   daily,
   report,
-  timer,
-  busy = false,
   paused = false,
   changed = 0,
   expiry,
   error = "",
   lastDaily = 0,
   dailyWarning = ""
-let receivedAt = 0
+let receivedAt = 0,
+  busy = false,
+  waiting,
+  paint,
+  liveTicks = {}
+const lastKnown = new Map()
+function lastPrice(symbol) {
+  const tick = lastKnown.get(symbol)
+  return tick
+    ? priceText(tick.price) + ' <small class="stalePrice">Stale</small>'
+    : "—"
+}
 const clock = (t) =>
   t
     ? new Date(t * 1000).toLocaleTimeString("en-GB", {
@@ -33,7 +44,8 @@ const clock = (t) =>
     : "—"
 const currentTime = () =>
   report
-    ? report.asOf + Math.max(0, Math.floor((Date.now() - receivedAt) / 1000))
+    ? (report.priceAt ?? report.asOf) +
+      Math.max(0, Math.floor((Date.now() - receivedAt) / 1000))
     : 0
 const name = (s) => context.title(s)
 const show = () => document.querySelector('[data-tool="signals"]').click()
@@ -66,58 +78,115 @@ export function startMonitor(ctx, dailyUpdate) {
   context = ctx
   daily = dailyUpdate
   if (!ctx.user.connected) return
-  if (!timer && !busy && !paused) syncMonitor()
+  if (!paused) watchResearch(onUpdate)
   renderStrip()
 }
 
-export async function syncMonitor() {
+function syncDaily() {
+  if (Date.now() - lastDaily < 300000) return
+  lastDaily = Date.now()
+  daily()
+    .then(() => {
+      dailyWarning = ""
+    })
+    .catch(() => {
+      dailyWarning =
+        "Daily forecast sync unavailable. Retrying in five minutes."
+    })
+}
+
+function complete() {
+  busy = false
+  clearTimeout(waiting)
+  if (livePanel()) $("compute").disabled = paused
+}
+
+function onUpdate({ type, data, message, asOf }) {
+  if (paused) return
+  if (type === "offline" || type === "expired" || type === "warning") {
+    error = message || data.message
+    liveTicks = {}
+    if (type === "expired") {
+      lastKnown.clear()
+      paused = true
+      report = null
+      watchResearch(null)
+    }
+    complete()
+    render()
+    return
+  }
+  if (type === "ticks") {
+    for (const [symbol, q] of Object.entries(data)) {
+      if (!["NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX"].includes(symbol))
+        continue
+      if (!(q.price > 0) || !(q.stamp <= asOf) || asOf - q.stamp > 10) continue
+      if (!liveTicks[symbol] || liveTicks[symbol].stamp <= q.stamp) {
+        liveTicks[symbol] = q
+        lastKnown.set(symbol, q)
+      }
+    }
+  }
+  if (type === "report") {
+    report = data
+    error = ""
+    complete()
+    syncDaily()
+  }
+  if (!report) return
+  if (type === "heartbeat") {
+    report.feed = data.feed
+    report.marketOpen = data.marketOpen
+    if (!data.marketOpen) liveTicks = {}
+  }
+  report.priceAt = asOf
+  receivedAt = Date.now()
+  for (const item of report.indices) {
+    const q = liveTicks[item.symbol]
+    if (q && q.stamp >= (item.tick?.stamp ?? 0)) item.tick = q
+    if (
+      item.tick &&
+      item.tick.price > 0 &&
+      item.tick.stamp <= asOf &&
+      item.tick.stamp >= (lastKnown.get(item.symbol)?.stamp ?? 0)
+    )
+      lastKnown.set(item.symbol, item.tick)
+    if (
+      !report.marketOpen ||
+      (item.tick &&
+        (asOf - item.tick.stamp > 10 ||
+          item.tick.stamp > asOf ||
+          !(item.tick.price > 0)))
+    )
+      item.tick = null
+  }
+  if (type === "ticks" && report.indices.some((i) => i.tick))
+    report.feed = "Streaming"
+  expireQuote()
+  if (type === "report") render()
+  else if (!paint && !$("research").hidden) {
+    paint = requestAnimationFrame(() => {
+      paint = 0
+      renderStrip()
+      if (report && livePanel() && $("signalsNow")) renderPrices()
+    })
+  }
+}
+
+export function syncMonitor() {
   if (!context?.user.connected || busy || paused) return
-  clearTimeout(timer)
-  timer = null
+  if (!requestReport()) {
+    error = "Waiting for the WebSocket. Start DeltaDesk with the ASGI launcher."
+    render()
+    return
+  }
   busy = true
   if (livePanel()) $("compute").disabled = true
-  // Invalidate the displayed direction even when a network request stalls.
-  const watchdog = setTimeout(() => {
-    error = "Update delayed. Waiting for a fresh feed."
+  waiting = setTimeout(() => {
+    error = "Report delayed. Waiting for a fresh update."
+    complete()
     render()
-  }, 11000)
-  try {
-    report = await context.api("signals", {})
-    receivedAt = Date.now()
-    error = ""
-    expireQuote()
-    if (Date.now() - lastDaily > 300000) {
-      lastDaily = Date.now()
-      daily()
-        .then(() => {
-          dailyWarning = ""
-        })
-        .catch(() => {
-          dailyWarning =
-            "Daily forecast sync unavailable. Retrying in five minutes."
-        })
-    }
-  } catch (e) {
-    error = e.message
-    if (
-      error.includes("Connect your FYERS") ||
-      error.includes("Reconnect") ||
-      error.includes("Refresh the page")
-    ) {
-      report = null
-      paused = true
-    }
-  } finally {
-    clearTimeout(watchdog)
-    busy = false
-    if (!paused)
-      timer = setTimeout(
-        syncMonitor,
-        error ? 15000 : report?.marketOpen ? 3000 : 30000,
-      )
-    if (livePanel()) $("compute").disabled = paused
-    render()
-  }
+  }, 15000)
 }
 
 // Invalidate marks at the ten-second age limit even if the next request stalls.
@@ -155,7 +224,7 @@ function renderStrip() {
           i.tick.stamp <= currentTime() &&
           currentTime() - i.tick.stamp <= 10
             ? priceText(i.tick.price)
-            : "—") +
+            : lastPrice(i.symbol)) +
           " " +
           (call ? tag(call.direction) : "") +
           "</span>"
@@ -193,6 +262,83 @@ export function refreshJournal() {
   $("goLive").onclick = show
 }
 
+const filtered = (value) =>
+  !$("signalFilter").value || value.symbol === $("signalFilter").value
+
+function renderPrices() {
+  const indices = report.indices.filter(filtered)
+  $("provenance").textContent =
+    "FYERS · " + clock(report.priceAt ?? report.asOf) + " IST · " + report.feed
+  const blocks = indices.map((index) => {
+    const signal = latest(index),
+      q = index.tick,
+      s = index.stats
+    const age = q ? currentTime() - q.stamp : null
+    const fresh = active() && age != null && age >= 0 && age <= 10
+    const state = !active()
+      ? paused
+        ? "Paused"
+        : error
+          ? "Feed unavailable"
+          : "Market closed"
+      : !fresh
+        ? "Waiting for a fresh tick"
+        : index.status === "Recorded"
+          ? "Waiting for the next decision"
+          : index.status
+    return (
+      '<article><div class="row"><h2>' +
+      esc(name(index.symbol)) +
+      '</h2><div class="spacer"></div><strong>' +
+      (fresh ? priceText(q.price) : lastPrice(index.symbol)) +
+      "</strong></div>" +
+      '<div class="signalNow">' +
+      (signal
+        ? tag(signal.direction) +
+          "<span>" +
+          fmt(signal.forecast * 10000) +
+          " bp · until " +
+          clock(signal.target) +
+          "</span>"
+        : "<span>" + esc(state) + "</span>") +
+      "</div>" +
+      "<p>" +
+      esc(
+        signal
+          ? signal.regime +
+              " · " +
+              (signal.direction === "Flat"
+                ? ""
+                : "Open " +
+                  fmt(
+                    (q.price - signal.entry) *
+                      (signal.direction === "Up" ? 1 : -1),
+                  ) +
+                  " pts · ")
+          : "",
+      ) +
+      (fresh
+        ? "Exchange " + clock(q.stamp) + " IST"
+        : lastKnown.has(index.symbol)
+          ? "Last exchange " + clock(lastKnown.get(index.symbol).stamp) + " IST"
+          : "No current mark") +
+      "</p>" +
+      metric(
+        ["Hits / scored", s.hits + " / " + s.scored],
+        ["Accuracy", pct(s.accuracy)],
+        ["Open", s.pending],
+        ["Paper pts", fmt(s.points), s.points],
+      ) +
+      "</article>"
+    )
+  })
+  $("signalsNow").innerHTML = blocks.join("")
+  context.exportLive(
+    { source: "FYERS", ...report },
+    report.calls.filter(filtered),
+  )
+}
+
 function render() {
   renderStrip()
   refreshJournal()
@@ -222,10 +368,7 @@ function render() {
     }
     return
   }
-  const filtered = (value) =>
-    !$("signalFilter").value || value.symbol === $("signalFilter").value
-  const indices = report.indices.filter(filtered),
-    calls = report.calls.filter(filtered)
+  const calls = report.calls.filter(filtered)
   const tableRows = calls.map((r) => [
     esc(name(r.symbol)),
     esc(context.iso(r.issued * 1000).slice(0, 10)),
@@ -239,50 +382,6 @@ function render() {
     priceText(r.points),
     esc(r.state),
   ])
-  const blocks = indices.map((index) => {
-    const signal = latest(index),
-      q = index.tick,
-      s = index.stats
-    const age = q ? currentTime() - q.stamp : null
-    const fresh = active() && age != null && age >= 0 && age <= 10
-    const state = !active()
-      ? paused
-        ? "Paused"
-        : error
-          ? "Feed unavailable"
-          : "Market closed"
-      : !fresh
-        ? "Waiting for a fresh tick"
-        : index.status
-    return (
-      '<article><div class="row"><h2>' +
-      esc(name(index.symbol)) +
-      '</h2><div class="spacer"></div><strong>' +
-      priceText(fresh ? q.price : null) +
-      "</strong></div>" +
-      '<div class="signalNow">' +
-      (signal
-        ? tag(signal.direction) +
-          "<span>" +
-          fmt(signal.forecast * 10000) +
-          " bp · until " +
-          clock(signal.target) +
-          "</span>"
-        : "<span>" + esc(state) + "</span>") +
-      "</div>" +
-      "<p>" +
-      esc(signal ? signal.regime + " · " : "") +
-      (fresh ? "Exchange " + clock(q.stamp) + " IST" : "No current mark") +
-      "</p>" +
-      metric(
-        ["Hits / scored", s.hits + " / " + s.scored],
-        ["Accuracy", pct(s.accuracy)],
-        ["Open", s.pending],
-        ["Paper pts", fmt(s.points), s.points],
-      ) +
-      "</article>"
-    )
-  })
   const oldScroll = [...board.querySelectorAll(".grid")].map((g) => [
     g.scrollLeft,
     g.scrollTop,
@@ -384,10 +483,9 @@ function render() {
       if (oldScroll[i]) g.scrollTo(...oldScroll[i])
     })
   }
-  $("signalsNow").innerHTML = blocks.join("")
+  renderPrices()
   $("fillsExport").disabled = !book.rows.length
   $("fillsExport").onclick = () => csv("fyers-executions", book.rows)
-  context.exportLive({ source: "FYERS", ...report }, calls)
 }
 
 export function showSignals(ctx, exportsFor) {
@@ -427,7 +525,7 @@ export function showSignals(ctx, exportsFor) {
   $("labNotes").innerHTML =
     '<button id="pauseMonitor" type="button">Pause monitoring</button><button id="fillsExport" disabled type="button">Export fills CSV</button>' +
     "<p>One decision per minute from 09:36 to 15:25 IST, after warm-up. Calls below one basis point in magnitude are flat. A stale tick blocks a new call.</p>" +
-    "<p>Runs while this terminal stays open. Price changes on the data socket appear here about every three seconds. No orders are submitted.</p>" +
+    "<p>Prices and open paper points update as FYERS ticks arrive over WebSocket. The recorded forecast stays fixed until settlement. No orders are submitted.</p>" +
     "<p>Fill slippage uses the reviewed limit for known DeltaDesk orders. Gross P&amp;L excludes costs and overnight holdings.</p>"
   $("output").innerHTML = '<div id="signalBoard"></div>'
   $("compute").disabled = paused || busy
@@ -437,10 +535,11 @@ export function showSignals(ctx, exportsFor) {
   }
   $("pauseMonitor").onclick = () => {
     paused = !paused
-    clearTimeout(timer)
-    timer = null
-    $("compute").disabled = paused
-    if (!paused) syncMonitor()
+    clearTimeout(expiry)
+    complete()
+    liveTicks = {}
+    error = paused ? "" : "Waiting for a fresh report…"
+    watchResearch(paused ? null : onUpdate)
     render()
   }
   render()

@@ -175,14 +175,15 @@ export function openLab(context) {
         name: s.name,
         venue: s.venue,
         kind: s.kind,
-        price: ctx.prices[s.symbol]?.price,
+        price: ctx.displayQuote(s.symbol)?.price,
+        stale: !!ctx.displayQuote(s.symbol)?.stale,
         source: simulated() ? "Simulation" : "FYERS",
       })),
     )
   switchTool(tool)
 }
 
-async function history(symbol) {
+async function history(symbol, active) {
   if (source() === "Imported") {
     if (!Array.isArray(imported[symbol]))
       throw Error("Import daily prices first.")
@@ -208,6 +209,8 @@ async function history(symbol) {
   }
   const { bars } = await ctx.api(
     "history?" + new URLSearchParams({ symbol, interval: "D" }),
+    undefined,
+    active,
   )
   const now = ctx.iso(Date.now())
   return bars
@@ -222,9 +225,9 @@ async function history(symbol) {
     .filter((b) => b.date < now.slice(0, 10) || now.slice(11) >= "15:30")
 }
 
-async function panel(symbols) {
+async function panel(symbols, active) {
   const result = Object.create(null)
-  for (const s of new Set(symbols)) result[s] = await history(s)
+  for (const s of new Set(symbols)) result[s] = await history(s, active)
   return result
 }
 
@@ -471,6 +474,7 @@ async function run() {
   if (tool === "signals") return syncMonitor()
   if (tool === "explorer") return routeRunner.run()
   const id = ++generation
+  const active = () => id === generation && !$("research").hidden
   saveSettings()
   if (tool === "journal") {
     clearOutput()
@@ -514,7 +518,7 @@ async function run() {
         period: number("period"),
         current,
         groups,
-        series: await panel(symbols),
+        series: await panel(symbols, active),
       }
     } else if (tool === "options") {
       action = tool
@@ -523,11 +527,21 @@ async function run() {
         value("maturity") || (symbol === ctx.index ? ctx.expiry : "")
       const data = simulated()
         ? demo.chain()
-        : await ctx.api("options?" + new URLSearchParams({ symbol, expiry }))
+        : await ctx.api(
+            "options?" + new URLSearchParams({ symbol, expiry }),
+            undefined,
+            active,
+          )
       const spot = simulated()
         ? demo.instruments.find((s) => s.symbol === symbol).price
-        : (await ctx.api("quote?" + new URLSearchParams({ symbols: symbol })))
-            .quotes[symbol]?.price
+        : (ctx.streamPrice?.(symbol) ??
+          (
+            await ctx.api(
+              "quote?" + new URLSearchParams({ symbols: symbol }),
+              undefined,
+              active,
+            )
+          ).quotes[symbol]?.price)
       if (id !== generation) return
       $("maturity").innerHTML = options(data.expiries, expiry)
       const days = simulated()
@@ -596,7 +610,7 @@ async function run() {
         symbol,
         benchmark,
         events: eventRows,
-        series: await panel([symbol, benchmark]),
+        series: await panel([symbol, benchmark], active),
       }
     }
     if (id !== generation) return

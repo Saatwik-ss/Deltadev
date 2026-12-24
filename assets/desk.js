@@ -3,6 +3,8 @@ import { chart } from "./chart.js"
 import { positions } from "./paper.js"
 import * as demo from "./demo.js"
 import { openLab, recordFill } from "./research.js"
+import { connectTerminal, watchMarket } from "./stream.js"
+import { brokerRead, cooldown, waiting, staleBefore } from "./broker-reads.js"
 
 const $ = (id) => document.getElementById(id)
 const csrf = document.querySelector("[name=csrfmiddlewaretoken]").value
@@ -54,7 +56,7 @@ let user = {},
   mobileLimit = 60,
   lastQuoteAt = 0,
   quoteBusy = false,
-  rateLimitedUntil = 0,
+  panelAt = 0,
   frame = "5m",
   tab = "depth",
   view = "market",
@@ -77,7 +79,11 @@ const optionIndex = () =>
   selected.symbol.startsWith("NSE:BANKNIFTY")
     ? "NSE:NIFTYBANK-INDEX"
     : "NSE:NIFTY50-INDEX"
-async function api(path, data) {
+function api(path, data, active) {
+  if (data) return request(path, data)
+  return brokerRead(path, () => request(path), active)
+}
+async function request(path, data) {
   const options = { cache: "no-store", credentials: "same-origin" }
   if (data)
     Object.assign(options, {
@@ -86,10 +92,19 @@ async function api(path, data) {
       body: JSON.stringify(data),
     })
   const res = await fetch("/api/" + path, options)
-  if (!res.headers.get("content-type")?.includes("application/json"))
+  const isJSON = res.headers.get("content-type")?.includes("application/json")
+  if (!isJSON && res.status !== 429)
     throw Error("Server unavailable. Check FYERS before repeating an order.")
-  const json = await res.json()
-  if (!res.ok) throw Error(json.error || "Request failed.")
+  const json = isJSON ? await res.json() : { error: "Request limit reached." }
+  if (!res.ok) {
+    const error = Error(json.error || "Request failed.")
+    error.status = res.status
+    error.pool = json.pool
+    const retry = json.retryAfter || res.headers.get("Retry-After")
+    error.retryAfter =
+      Number(retry) || Math.ceil((Date.parse(retry) - Date.now()) / 1000)
+    throw error
+  }
   return json
 }
 function notice(msg = "") {
@@ -280,9 +295,7 @@ function applyFilter() {
       if (
         !tokens.every(
           (t) =>
-            s._sym.includes(t) ||
-            s._name.includes(t) ||
-            s._ticker.includes(t),
+            s._sym.includes(t) || s._name.includes(t) || s._ticker.includes(t),
         )
       )
         continue
@@ -307,13 +320,11 @@ function applyFilter() {
 }
 function rowMeta(s) {
   const tag =
-    s.asset && s.asset !== "STOCK" && s.asset !== "CASH"
-      ? " · " + s.asset
-      : ""
+    s.asset && s.asset !== "STOCK" && s.asset !== "CASH" ? " · " + s.asset : ""
   return s.venue + tag + (s.name ? " · " + s.name : "")
 }
 function renderRow(s) {
-  const q = prices[s.symbol],
+  const q = displayQuote(s.symbol),
     c = color(q?.pct)
   return (
     '<button type="button" data-symbol="' +
@@ -333,7 +344,11 @@ function renderRow(s) {
     '</b><em class="' +
     c +
     '">' +
-    (q?.pct != null ? signed(q.pct) + "%" : "—") +
+    (q?.stale
+      ? '<span class="stalePrice">Stale</span>'
+      : q?.pct != null
+        ? signed(q.pct) + "%"
+        : "—") +
     "</em></span></button>"
   )
 }
@@ -341,7 +356,7 @@ function patchVisibleQuotes() {
   const list = $("list")
   for (const btn of list.querySelectorAll("button.ticker")) {
     const sym = btn.dataset.symbol
-    const q = prices[sym],
+    const q = displayQuote(sym),
       c = color(q?.pct)
     btn.classList.toggle("active", selected?.symbol === sym)
     const spans = btn.children
@@ -353,7 +368,11 @@ function patchVisibleQuotes() {
       '</b><em class="' +
       c +
       '">' +
-      (q?.pct != null ? signed(q.pct) + "%" : "—") +
+      (q?.stale
+        ? '<span class="stalePrice">Stale</span>'
+        : q?.pct != null
+          ? signed(q.pct) + "%"
+          : "—") +
       "</em>"
   }
 }
@@ -388,8 +407,7 @@ function renderWatch() {
     return
   }
   const [start, end, horizontal] = visibleRange()
-  const key =
-    scope + "|" + query + "|" + total + "|" + (horizontal ? "h" : "v")
+  const key = scope + "|" + query + "|" + total + "|" + (horizontal ? "h" : "v")
   if (
     key === renderedKey &&
     start === renderedRange[0] &&
@@ -398,8 +416,8 @@ function renderWatch() {
     patchVisibleQuotes()
     return
   }
-  const focusedSym =
-    document.activeElement?.closest?.("#list button.ticker")?.dataset?.symbol
+  const focusedSym = document.activeElement?.closest?.("#list button.ticker")
+    ?.dataset?.symbol
   renderedKey = key
   renderedRange = [start, end]
   const slice = filtered.slice(start, end)
@@ -467,11 +485,12 @@ $("list").addEventListener(
   { passive: true },
 )
 function update() {
-  const q = prices[selected.symbol]
+  const q = displayQuote(selected.symbol)
   $("symbol").textContent = title(selected.symbol)
   $("contract").textContent = title(selected.symbol) + " · " + selected.venue
   $("venue").textContent = selected.venue
   $("spot").textContent = fmt(q?.price)
+  $("spotStale").hidden = !q?.stale
   $("move").className = color(q?.change)
   $("move").textContent =
     q?.pct != null ? signed(q.change) + " (" + signed(q.pct) + "%)" : ""
@@ -479,7 +498,8 @@ function update() {
     selected.lot > 1 ? "Lots × " + selected.lot : "Quantity"
   $("limit").step = selected.tick || 0.01
   if (!live() || !$("limit").value)
-    $("limit").value = q?.price?.toFixed(2) || ""
+    $("limit").value =
+      (live() ? prices[selected.symbol] : q)?.price?.toFixed(2) || ""
   $("stats").innerHTML = [
     ["Open", fmt(q?.open)],
     ["High", fmt(q?.high)],
@@ -501,10 +521,11 @@ function value() {
   $("review").disabled =
     selected.kind === "INDEX" ||
     !p ||
-    !prices[selected.symbol]?.price ||
+    !displayQuote(selected.symbol)?.price ||
+    !!displayQuote(selected.symbol)?.stale ||
     !$("quantity").checkValidity() ||
     !$("limit").checkValidity() ||
-    !received
+    !(received || (!live() && streamed(selected.symbol)))
 }
 $("quantity").oninput = $("limit").oninput = value
 function side(buy) {
@@ -531,7 +552,7 @@ function choose(s) {
   tab = "depth"
   $("expiry").value = ""
   bars = []
-  received = 0
+  received = quotedAt[item.symbol] || 0
   historyAt = 0
   $("levels").textContent = ""
   chart({ bars: [], daily: [] }, frame, true)
@@ -630,7 +651,12 @@ $("scopes").onclick = (e) => {
   if (b) switchScope(b.dataset.scope)
 }
 document.addEventListener("keydown", (e) => {
-  if (view === "market" && e.key === "/" && e.target.tagName !== "INPUT" && !$("dialog").open) {
+  if (
+    view === "market" &&
+    e.key === "/" &&
+    e.target.tagName !== "INPUT" &&
+    !$("dialog").open
+  ) {
     e.preventDefault()
     $("filter").focus()
     $("filter").select()
@@ -660,7 +686,11 @@ function showDepth(d) {
         ]),
       )
     : "<p>No market depth available.</p>"
-  $("age").textContent = d.stamp ? ist(d.stamp * 1000) + " IST" : "Simulation"
+  $("age").textContent = d.stamp
+    ? ist(d.stamp * 1000) + " IST"
+    : connected()
+      ? ""
+      : "Simulation"
 }
 function showChain(d) {
   const rows = new Map()
@@ -708,6 +738,139 @@ function showChain(d) {
     }
   }
 }
+// Socket marks drive charts and paper accounting. Manual order review retains
+// its existing independent REST receipt and server-side quote checks.
+const marks = new Map()
+const lastMarks = new Map()
+let markFrame = 0,
+  chartDirty = false
+function streamed(symbol) {
+  const tick = marks.get(symbol)
+  return tick && tick.until > Date.now() ? tick : null
+}
+function displayQuote(symbol) {
+  const q = prices[symbol],
+    tick = streamed(symbol)
+  if (!tick) {
+    if (!connected()) return q
+    const t = quotedAt[symbol] || 0,
+      last = lastMarks.get(symbol)
+    if (last && last.seen >= t)
+      return { ...q, ...last, change: null, pct: null, stale: true }
+    return q && { ...q, stale: t <= staleBefore || Date.now() - t > 25000 }
+  }
+  const base = q?.change != null ? q.price - q.change : null
+  const delta = base ? tick.price - base : null
+  return {
+    ...q,
+    price: tick.price,
+    change: delta,
+    pct: base ? (delta / base) * 100 : null,
+    spark: tick.spark,
+    high: q?.high ? Math.max(tick.price, q.high) : null,
+    low: q?.low ? Math.min(tick.price, q.low) : null,
+  }
+}
+function markCandle(price, stamp) {
+  const last = bars.at(-1)
+  if (!price || !stamp) return
+  const t = iso(stamp)
+  const minute = Number(t.slice(11, 13)) * 60 + Number(t.slice(14))
+  if (minute < 555 || minute >= 930) return
+  const step = frame === "1h" ? 60 : parseInt(frame)
+  const start = frame === "1D" ? 0 : minute - ((minute - 555) % step)
+  const key =
+    t.slice(0, 11) +
+    String(Math.floor(start / 60)).padStart(2, "0") +
+    ":" +
+    String(start % 60).padStart(2, "0")
+  if (!last || last[0] < key) {
+    bars.push([key, price, price, price, price])
+    if (bars.length > 600) bars.shift()
+  } else if (
+    last[0] === key ||
+    (frame === "1D" && last[0].slice(0, 10) === t.slice(0, 10))
+  ) {
+    last[2] = Math.max(last[2], price)
+    last[3] = Math.min(last[3], price)
+    last[4] = price
+  }
+}
+function drawMarks(redrawChart = false) {
+  chartDirty ||= redrawChart
+  if (markFrame || !selected || view === "research") return
+  markFrame = requestAnimationFrame(() => {
+    markFrame = 0
+    if (view === "positions" && !account) ledger(cycle)
+    if (view !== "market") return
+    patchVisibleQuotes()
+    update()
+    const q = streamed(selected.symbol)
+    if (q) {
+      $("feed").textContent =
+        "FYERS · WebSocket · Exchange " + ist(q.stamp * 1000) + " IST"
+      if (chartDirty) chart({ bars, daily: bars }, frame)
+      chartDirty = false
+    } else if ($("feed").textContent.includes("WebSocket")) {
+      $("feed").textContent =
+        "FYERS · Waiting for a fresh tick · REST snapshots"
+    }
+  })
+}
+function marketUpdate({ type, data, asOf, message }) {
+  if (data?.retry) cooldown(data.retry)
+  if (
+    type === "offline" ||
+    type === "expired" ||
+    (type === "heartbeat" && !data.marketOpen)
+  ) {
+    marks.clear()
+    if (type === "expired") {
+      clearTimeout(timer)
+      clearTimeout(scrollTimer)
+      cycle++
+      notice(message)
+    }
+    drawMarks()
+    return
+  }
+  if (type !== "ticks") return
+  for (const [symbol, q] of Object.entries(data)) {
+    const old = marks.get(symbol)
+    const age = asOf - q.stamp
+    if (age < 0 || age > 10 || q.stamp < old?.stamp || !(q.price > 0)) continue
+    if (old?.stamp === q.stamp && old.price === q.price) continue
+    const spark = [
+      ...(old?.spark ?? prices[symbol]?.spark ?? []),
+      q.price,
+    ].slice(-50)
+    marks.set(symbol, { ...q, spark, until: Date.now() + (11 - age) * 1000 })
+    lastMarks.set(symbol, { ...q, spark, seen: Date.now() - age * 1000 })
+    if (view === "market" && selected?.symbol === symbol)
+      markCandle(q.price, q.stamp * 1000)
+  }
+  drawMarks(!!data[selected?.symbol])
+}
+function subscribeMarket() {
+  if (!connected() || !selected) return
+  const open = positions(local)
+    .filter((p) => p.qty)
+    .map((p) => p.id)
+  // Fill unused slots with visible watchlist symbols, after open positions.
+  const list = $("list")
+  const horizontal = getComputedStyle(list).display === "flex"
+  const start = horizontal
+    ? Math.floor(
+        list.scrollLeft / (list.querySelector(".ticker")?.offsetWidth || 160),
+      )
+    : Math.floor(list.scrollTop / ROW_H)
+  const visible =
+    view === "market"
+      ? filtered.slice(start, start + 21).map((s) => s.symbol)
+      : []
+  watchMarket([selected.symbol, ...open, ...visible])
+}
+
 function visibleBatch(onlyStale = false) {
   const list = $("list")
   const total = filtered.length
@@ -724,7 +887,17 @@ function visibleBatch(onlyStale = false) {
   const seen = new Set()
   const add = (sym) => {
     if (!sym || seen.has(sym) || out.length >= 50) return
-    if (onlyStale && nowMs - (quotedAt[sym] || 0) <= 15000) return
+    if (
+      streamed(sym) &&
+      (!live() || sym !== selected.symbol) &&
+      nowMs - (quotedAt[sym] || 0) < 120000
+    )
+      return
+    if (
+      (quotedAt[sym] || 0) > staleBefore &&
+      nowMs - (quotedAt[sym] || 0) < (sym === selected.symbol ? 12000 : 19000)
+    )
+      return
     seen.add(sym)
     out.push(sym)
   }
@@ -734,29 +907,38 @@ function visibleBatch(onlyStale = false) {
   return out
 }
 function applyQuotesPayload(q, requested) {
-  const nowMs = Date.now()
-  for (const sym of requested) quotedAt[sym] = nowMs
+  const stamp = Date.parse(q.received)
+  if (!Number.isFinite(stamp)) return
   for (const [key, x] of Object.entries(q.quotes || {})) {
+    if (!(x.price > 0) || stamp < (quotedAt[key] || 0)) continue
+    quotedAt[key] = stamp
     const prev = prices[key]?.spark || []
     x.spark = x.price != null ? [...prev, x.price].slice(-50) : prev
     if (x.price > 0) mark[key] = x.price
     prices[key] = x
   }
-  received = Date.parse(q.received)
-  $("feed").textContent =
-    "FYERS · Received " +
-    ist(q.received) +
-    " IST · REST quotes" +
-    (prices[selected.symbol] ? "" : " · Selected quote unavailable")
+  if (
+    !requested.includes(selected.symbol) ||
+    !q.quotes?.[selected.symbol]?.price
+  )
+    return
+  received = quotedAt[selected.symbol]
+  if (!streamed(selected.symbol))
+    $("feed").textContent =
+      "FYERS · Received " +
+      ist(q.received) +
+      " IST · REST quotes" +
+      (prices[selected.symbol] ? "" : " · Selected quote unavailable")
 }
 function scheduleScrollQuotes(delay = 280) {
   clearTimeout(scrollTimer)
   if (!connected() || view !== "market") return
   scrollTimer = setTimeout(async () => {
     if (!connected() || view !== "market") return
+    subscribeMarket()
     const nowMs = Date.now()
-    if (nowMs < rateLimitedUntil) return
-    const wait = Math.max(0, 900 - (nowMs - lastQuoteAt))
+    if (waiting()) return
+    const wait = Math.max(0, 1750 - (nowMs - lastQuoteAt))
     if (quoteBusy || wait > 0) {
       scheduleScrollQuotes(Math.max(wait, 300))
       return
@@ -765,21 +947,19 @@ function scheduleScrollQuotes(delay = 280) {
     if (!batch.length) return
     quoteBusy = true
     lastQuoteAt = Date.now()
+    const id = cycle
     try {
       const q = await api(
         "quote?" + new URLSearchParams({ symbols: batch.join(",") }),
+        undefined,
+        () => id === cycle,
       )
+      if (id !== cycle) return
       applyQuotesPayload(q, batch)
       renderWatch()
       update()
     } catch (err) {
-      if (
-        err.message?.includes("rate limit") ||
-        err.message?.includes("Too many")
-      ) {
-        rateLimitedUntil = Date.now() + 15000
-        notice(err.message + " Pausing live scroll refresh briefly.")
-      }
+      if (id === cycle) notice(err.message)
     } finally {
       quoteBusy = false
     }
@@ -798,9 +978,7 @@ async function switchScope(next) {
       } else {
         $("count").textContent = "…"
         try {
-          const res = await api(
-            "instruments?" + new URLSearchParams({ scope }),
-          )
+          const res = await api("instruments?" + new URLSearchParams({ scope }))
           catalog[scope] = normalizeItems(res.items)
         } catch (e) {
           notice(e.message)
@@ -818,19 +996,46 @@ async function switchScope(next) {
 }
 async function poll(id) {
   if (id !== cycle || view === "research") return
-  let panel = ""
+  let panel = "",
+    retry = true
   const s = selected,
     remote = connected()
   try {
     if (remote) {
-      if (Date.now() >= rateLimitedUntil && !quoteBusy) {
-        const batch = visibleBatch(false)
+      // A live paper ledger can be marked locally without requesting the watchlist.
+      if (
+        !account &&
+        (view === "orders" ||
+          (view === "positions" &&
+            positions(local).every((p) => !p.qty || streamed(p.id))))
+      ) {
+        await ledger(id)
+        return
+      }
+      if (
+        !quoteBusy &&
+        (view === "market" || (view === "positions" && !account))
+      ) {
+        const batch =
+          view === "market"
+            ? visibleBatch(false)
+            : positions(local)
+                .filter(
+                  (p) =>
+                    p.qty &&
+                    !streamed(p.id) &&
+                    Date.now() - (quotedAt[p.id] || 0) > 15000,
+                )
+                .map((p) => p.id)
+                .slice(0, 50)
         if (batch.length) {
           quoteBusy = true
           lastQuoteAt = Date.now()
           try {
             const q = await api(
               "quote?" + new URLSearchParams({ symbols: batch.join(",") }),
+              undefined,
+              () => id === cycle,
             )
             if (id !== cycle) return
             applyQuotesPayload(q, batch)
@@ -861,44 +1066,25 @@ async function poll(id) {
                 code +
                 "&interval=" +
                 ({ "1h": "60", "1D": "D" }[frame] || parseInt(frame)),
-            )
-            .catch((err) => {
-              if (armed) throw err
-              return { bars: [] }
+              undefined,
+              () => id === cycle,
+            ).catch((err) => {
+              if (armed || err.status === 401 || err.status === 403) throw err
+              return null
             })
-          ).bars.map((r) => [iso(r[0] * 1000), ...r.slice(1, 5)])
+          )?.bars.map((r) => [iso(r[0] * 1000), ...r.slice(1, 5)])
         : demo.candles(s, frame)
       if (id !== cycle) return
-      bars = fresh
+      if (fresh?.length) bars = fresh
       historyAt = Date.now()
     }
-    const last = bars.at(-1),
-      p = prices[s.symbol]?.price
-    if (last && p && remote) {
-      const t = iso(received)
-      const minute = Number(t.slice(11, 13)) * 60 + Number(t.slice(14))
-      if (
-        t.slice(0, 10) === last[0].slice(0, 10) &&
-        minute >= 555 &&
-        minute < 930
-      ) {
-        const step = frame === "1h" ? 60 : parseInt(frame)
-        const start = minute - ((minute - 555) % step)
-        const key =
-          t.slice(0, 11) +
-          String(Math.floor(start / 60)).padStart(2, "0") +
-          ":" +
-          String(start % 60).padStart(2, "0")
-        if (frame !== "1D" && last[0] < key) bars.push([key, p, p, p, p])
-        else {
-          last[2] = Math.max(last[2], p)
-          last[3] = Math.min(last[3], p)
-          last[4] = p
-        }
-      }
-    }
+    const tick = streamed(s.symbol)
+    if (tick) markCandle(tick.price, tick.stamp * 1000)
+    else if (remote && bars.length && !displayQuote(s.symbol)?.stale)
+      markCandle(prices[s.symbol]?.price, received)
     chart({ bars, daily: bars }, frame, first)
     const options = tab === "chain"
+    if (remote && Date.now() - panelAt < 15000) return
     if (!options && s.kind === "INDEX") {
       $("levels").innerHTML =
         "<p>Indices have no order book. Open the option chain or select a stock or future.</p>"
@@ -913,39 +1099,53 @@ async function poll(id) {
                   "&expiry=" +
                   encodeURIComponent($("expiry").value)
               : "depth?symbol=" + code,
+            undefined,
+            () => id === cycle,
           )
         : options
           ? demo.chain()
           : demo.depth(s)
       if (id !== cycle) return
+      panelAt = Date.now()
+      $("panelStale").hidden = true
       if (options) showChain(data)
       else showDepth(data)
     }
-    if (remote) notice(!bars.length ? "Chart history unavailable for " + s.symbol + ". Watchlist quotes are still updating." : "")
+    if (remote)
+      notice(
+        !bars.length
+          ? "Chart history unavailable for " +
+              s.symbol +
+              ". Watchlist quotes are still updating."
+          : "",
+      )
   } catch (e) {
     if (id !== cycle) return
+    retry = e.status !== 401 && e.status !== 403
     if (panel && !armed && received) {
-      $("levels").textContent = panel + " unavailable"
-      $("age").textContent = ""
-      notice(panel + " unavailable. Watchlist quotes are still updating. " + e.message)
+      if (!panelAt) $("levels").textContent = panel + " unavailable"
+      $("panelStale").hidden = !panelAt
+      notice(
+        panel +
+          " unavailable. Watchlist quotes are still updating. " +
+          e.message,
+      )
       return
     }
-    notice(
-      e.message +
-        " · Updates paused. Select the instrument or view again to retry.",
-    )
+    notice(e.message)
     received = 0
     value()
     $("levels").textContent = "Unavailable"
     if (armed && !busy) await lock()
     return
   } finally {
-    if (id === cycle && remote && received)
-      timer = setTimeout(() => poll(id), view === "market" ? 4500 : 6500)
+    if (id === cycle && remote && retry)
+      timer = setTimeout(() => poll(id), view === "market" ? 5000 : 10000)
   }
 }
 function restart() {
   clearTimeout(timer)
+  panelAt = 0
   poll(++cycle)
 }
 $("intervals").onclick = (e) => {
@@ -958,6 +1158,7 @@ $("intervals").onclick = (e) => {
   restart()
 }
 function lower(name) {
+  $("panelStale").hidden = true
   tab = name
   $("chainTab").textContent =
     (optionIndex().includes("BANK") ? "Bank Nifty" : "Nifty") + " options"
@@ -995,8 +1196,10 @@ async function execute(fn) {
 }
 $("review").onclick = async () => {
   if (
-    !received ||
-    (Date.now() - received > 20000 && connected()) ||
+    (connected() &&
+      (displayQuote(selected.symbol)?.stale ||
+        ((live() || !streamed(selected.symbol)) &&
+          Date.now() - received > 20000))) ||
     !$("quantity").reportValidity() ||
     !$("limit").reportValidity()
   ) {
@@ -1054,6 +1257,10 @@ $("review").onclick = async () => {
           })
           notice("Order " + r.id + " submitted. Check fill status.")
         } else {
+          if (connected() && displayQuote(s.symbol)?.stale)
+            throw Error(
+              "Price is stale. Wait for a fresh quote and review again.",
+            )
           local.push({
             id: s.symbol,
             buy: summary.side === "BUY",
@@ -1062,7 +1269,8 @@ $("review").onclick = async () => {
             lots,
             time: ist(Date.now()),
           })
-          recordFill(local.at(-1), user, prices[s.symbol]?.price)
+          recordFill(local.at(-1), user, displayQuote(s.symbol)?.price)
+          subscribeMarket()
           mark[s.symbol] = Number(summary.price)
           notice("Paper fill saved in this tab.")
         }
@@ -1085,6 +1293,7 @@ function navigate(next) {
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("on", b.dataset.view === view))
   $("market").hidden = view !== "market"
+  subscribeMarket()
   $("research").hidden = view !== "research"
   $("ledger").hidden = view === "market" || view === "research"
   $("chart").classList.remove("full")
@@ -1092,12 +1301,17 @@ function navigate(next) {
   if (view === "research") {
     $("feed").textContent = "Research · Read only · No orders sent"
     openLab({
-      api, user, selected, title, iso,
+      api,
+      user,
+      selected,
+      title,
+      iso,
       index: optionIndex(),
       expiry: $("expiry").value,
       items: [...extra, ...(catalog.all || [])],
       watch: filtered,
-      prices,
+      streamPrice: (symbol) => streamed(symbol)?.price,
+      displayQuote,
     })
   } else if (view === "market") lower(tab)
   else {
@@ -1114,7 +1328,7 @@ async function ledger(id) {
     $("records").innerHTML = "<p>Connect FYERS to view your own holdings.</p>"
     return
   }
-  const result = remote ? await api(view) : null
+  const result = remote ? await api(view, undefined, () => id === cycle) : null
   if (id !== cycle) return
   let rows, head
   if (remote) {
@@ -1146,20 +1360,30 @@ async function ledger(id) {
   } else {
     head = ["Instrument", "Quantity", "Average", "Mark", "Realized", "P&L"]
     rows = positions(local).map((p) => {
-      const price = prices[p.id]?.price || (!connected() ? mark[p.id] : null)
+      const q = displayQuote(p.id)
+      const price = q?.price ?? mark[p.id]
+      const stale = connected() && (!q || q.stale)
       return [
         safe(p.id),
         p.qty,
         fmt(p.avg),
-        fmt(price),
+        fmt(price) + (stale ? ' <span class="stalePrice">Stale</span>' : ""),
         fmt(p.realized),
-        price || !p.qty ? fmt(p.realized + p.qty * (price - p.avg)) : "—",
+        (price && !stale) || !p.qty
+          ? fmt(p.realized + p.qty * (price - p.avg))
+          : "—",
       ]
     })
   }
   $("records").innerHTML =
     "<p>" +
-    (remote ? "FYERS account •" + safe(user.suffix) : "Paper · current tab") +
+    (remote
+      ? "FYERS account •" +
+        safe(user.suffix) +
+        '<span id="accountStale" class="stalePrice"' +
+        (waiting("account") ? "" : " hidden") +
+        "> · Stale</span>"
+      : "Paper · current tab") +
     (rows.length ? "" : " · No records") +
     "</p>" +
     (rows.length ? table(head, rows) : "")
@@ -1188,8 +1412,30 @@ $("bookMode").onclick = () => {
   account = !account
   navigate(view)
 }
+window.addEventListener("brokerwait", ({ detail }) => {
+  if (detail === "account" && $("accountStale"))
+    $("accountStale").hidden = false
+  if (detail === "data") {
+    if (panelAt) $("panelStale").hidden = false
+    if (armed && !busy) lock()
+    drawMarks()
+  }
+})
 setInterval(() => {
   $("clock").textContent = ist(Date.now()) + " IST"
+  if (
+    connected() &&
+    view === "market" &&
+    selected &&
+    !streamed(selected.symbol)
+  )
+    drawMarks()
+  for (const [symbol, tick] of marks) {
+    if (tick.until <= Date.now()) {
+      marks.delete(symbol)
+      drawMarks()
+    }
+  }
   if (armed && !live() && !busy) {
     lock()
     notice("Live mode expired. Open orders are unaffected.")
@@ -1202,6 +1448,7 @@ async function boot() {
       if (user.armedUntil) await api("disarm", {})
       account = true
       catalog.all = normalizeItems((await api("instruments?scope=all")).items)
+      connectTerminal(user, marketUpdate)
     } else {
       const baseDemo = normalizeItems(demo.instruments.slice())
       demo.chain()

@@ -30,10 +30,21 @@ def build_command(tool, extra, checkout):
         port = int(os.environ.get("DESK_DEV_PORT", "8896"))
         return [
             python,
-            "manage.py",
-            "runserver",
-            f"127.0.0.1:{port}",
-            "--noreload",
+            "-m",
+            "uvicorn",
+            "desk.asgi:application",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--ws",
+            "websockets-sansio",
+            "--ws-max-size",
+            "4096",
+            "--lifespan",
+            "off",
+            "--no-access-log",
+            "--no-proxy-headers",
         ], cwd
     if tool in {"cli", "api", "mcp"}:
         name = {"api": "openbb-api", "mcp": "openbb-mcp", "cli": "openbb"}[tool]

@@ -524,7 +524,18 @@ footer {
 #levels p {
   padding: 0 16px;
 }
-#alert {
+#spotStale, .stalePrice, .ticker em.stalePrice {
+  color: #ffcd79;
+  font-size: 12px;
+  font-weight: 500;
+}
+#brokerRetry {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  font-variant-numeric: tabular-nums;
+}
+#alert, #brokerRetry {
   background: #3a2d18;
   color: #ffcd79;
   padding: 9px 16px;

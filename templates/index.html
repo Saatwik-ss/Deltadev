@@ -12,6 +12,7 @@
 <div class="spacer"></div><button id="mode" class="amber">Demo · Paper</button>
 <button id="connect" class="blue">Connect FYERS</button><button id="settings" title="Account settings" aria-label="Account settings"><i data-icon="settings"></i></button></header>
 <div id="alert" role="status" hidden></div>
+<div id="brokerRetry" role="status" hidden></div>
 <main id="market">
 <section id="watch">
 <div class="row pad"><h2>Indian stocks</h2><small id="count"></small><div class="spacer"></div><button id="search" title="Search F&amp;O, bonds and all segments"><svg viewBox="0 0 24 24" width="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>F&amp;O</span><span class="visually-hidden"> and all segments search</span></button></div>
@@ -22,7 +23,7 @@
 </section>
 <div class="stack">
 <section id="chart">
-<div class="row pad caption"><h1 id="symbol">NIFTY 50</h1><small id="venue">NSE</small><b id="spot"></b><span id="move"></span><div class="spacer"></div><button id="expand" aria-label="Expand chart"><i data-icon="expand"></i></button></div>
+<div class="row pad caption"><h1 id="symbol">NIFTY 50</h1><small id="venue">NSE</small><b id="spot"></b><small id="spotStale" hidden>Stale</small><span id="move"></span><div class="spacer"></div><button id="expand" aria-label="Expand chart"><i data-icon="expand"></i></button></div>
 <div class="row bar"><div id="intervals"><button>1m</button><button class="on">5m</button><button>15m</button><button>1h</button><button>1D</button></div>
 <button id="style" title="Toggle line and candles"><i data-icon="candles"></i></button>
 <button id="indicator" title="Indicators"><i data-icon="fx"></i><span>Indicators</span></button>
@@ -31,7 +32,7 @@
 <div id="plot"><canvas aria-label="Interactive price chart"></canvas></div>
 </section>
 <section id="lower">
-<div class="row lowerTabs"><button id="depthTab" class="on">Market depth</button><button id="chainTab">Option chain</button><div class="spacer"></div><select id="expiry" aria-label="Expiry date" hidden></select><span id="age"></span></div>
+<div class="row lowerTabs"><button id="depthTab" class="on">Market depth</button><button id="chainTab">Option chain</button><div class="spacer"></div><select id="expiry" aria-label="Expiry date" hidden></select><span id="panelStale" class="stalePrice" hidden>Stale</span><span id="age"></span></div>
 <div class="scroll" id="levels"></div>
 </section>
 </div>

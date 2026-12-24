@@ -13,8 +13,48 @@ folder.mkdir(exist_ok=True)
 symbols = ["NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX"]
 minute = int(datetime(2026, 1, 14, 5, 30, tzinfo=UTC).timestamp())
 prices = [25000, 55000]
-state = {"polls": 0, "stale": False, "expired": False}
+state = {"polls": 0, "stale": False, "expired": False, "quotes": 0, "history": 0}
 errors = []
+sockets = []
+watches = []
+
+
+def push(kind, data, second=9):
+    sockets[-1].send(json.dumps({"type": kind, "data": data, "asOf": minute + second}))
+
+
+def connect(ws):
+    sockets.append(ws)
+
+    def receive(raw):
+        command = json.loads(raw)
+        if command.get("type") == "watch":
+            assert command["scope"] == "fixture"
+            watches.append(command)
+            push("heartbeat", {"feed": "Streaming", "marketOpen": True}, 6)
+            if not command["research"]:
+                return
+        elif command != {"type": "refresh"}:
+            errors.append("Unexpected WebSocket command")
+            return
+        if state["expired"]:
+            ws.close(code=4401)
+        else:
+            report = fixture()
+            push("report", report, report["asOf"] - minute)
+
+    ws.on_message(receive)
+
+
+def send_prices(step):
+    push(
+        "ticks",
+        {
+            s: {"stamp": minute + step, "price": prices[i] + (1 - 2 * i) * step}
+            for i, s in enumerate(symbols)
+        },
+        step,
+    )
 
 
 def fixture():
@@ -122,24 +162,30 @@ def route(r):
             ]
         }
     elif req.method == "GET" and name == "quote":
+        state["quotes"] += 1
+        if state["quotes"] == 1:
+            r.fulfill(status=429, headers={"Retry-After": "2"}, body="Rate limited")
+            return
         body = {
-            "received": "2026-01-14T05:30:05Z",
+            "received": datetime.now(UTC).isoformat(),
             "quotes": {
                 s: {"price": p, "change": 0, "pct": 0} for s, p in zip(symbols, prices)
             },
         }
     elif req.method == "GET" and name == "history":
+        state["history"] += 1
+        if state["history"] == 1:
+            r.fulfill(
+                status=429,
+                json={"pool": "data", "retryAfter": 2, "error": "Rate limited"},
+            )
+            return
         body = {
             "bars": [
                 [minute - 86400 * i, 24999, 25010, 24998, 25000 + i % 4, 10]
                 for i in range(124, 0, -1)
             ]
         }
-    elif req.method == "POST" and name == "signals" and req.post_data_json == {}:
-        if state["expired"]:
-            r.fulfill(status=401, json={"error": "Connect your FYERS account."})
-            return
-        body = fixture()
     elif req.method == "POST" and name == "lab/backtest":
         r.continue_()
         return
@@ -156,13 +202,39 @@ with sync_playwright() as p:
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_default_timeout(9000)
     page.route("**/api/**", route)
+    page.route_web_socket("**/ws/terminal", connect)
     page.add_init_script("""sessionStorage.setItem("dd-journal-1-fixture",JSON.stringify([
         {kind:"Prediction",source:"FYERS",recorded:"2026-01-10T10:20:00Z",asOf:"2026-01-10",symbol:"NSE:NIFTY50-INDEX",strategy:"ridge",direction:"Up",costs:{tax:1,broker:1,slip:1}},
         {kind:"Prediction",source:"Imported",recorded:"2026-01-10T10:20:00Z",asOf:"2026-01-10",symbol:"NSE:NIFTY50-INDEX",strategy:"ridge",direction:"Up",costs:{tax:1,broker:1,slip:1}}
     ]))""")
     try:
         page.goto(f"http://127.0.0.1:{os.getenv('DESK_DEV_PORT', '8896')}/")
+        page.wait_for_selector('#brokerRetry:has-text("retries in")')
+        assert state["quotes"] == 1 and state["history"] == 0
+        assert page.is_hidden("#spotStale")
         page.wait_for_selector('#feed:has-text("REST quotes")')
+        page.wait_for_selector('#brokerRetry:has-text("retries in")')
+        page.wait_for_selector("#spotStale")
+        assert "25,000.00" in page.inner_text("#spot")
+        page.wait_for_selector('#brokerRetry:has-text("1s")')
+        assert state["history"] == 1 and state["quotes"] == 2
+        page.wait_for_selector("#brokerRetry", state="hidden")
+        page.wait_for_selector("#spotStale", state="hidden")
+        assert state["history"] == 2 and state["quotes"] == 3
+        assert watches and not watches[-1]["research"]
+        send_prices(6)
+        page.wait_for_selector('#spot:has-text("25,006.00")')
+        assert "WebSocket" in page.inner_text("#feed")
+        push(
+            "heartbeat",
+            {"marketOpen": True, "feed": "Streaming", "retry": {"data": 1}},
+            6,
+        )
+        page.wait_for_selector("#brokerRetry")
+        assert page.is_hidden("#spotStale")
+        page.wait_for_selector("#brokerRetry", state="hidden")
+        page.wait_for_timeout(4500)
+        assert state["quotes"] == 3
         page.click('[data-view="research"]')
         page.click('[data-tool="signals"]')
         page.wait_for_selector("#hitHistory svg")
@@ -174,6 +246,14 @@ with sync_playwright() as p:
         assert page.evaluate(
             "JSON.parse(sessionStorage.getItem('dd-journal-1-fixture'))[1].actual==null"
         )
+        for step in [10, 11, 12, 13]:
+            send_prices(step)
+        page.wait_for_selector('#signalsNow strong:has-text("25,013.00")')
+        assert "Open 13.00 pts" in page.inner_text("#signalsNow")
+        assert state["polls"] == 1
+        push("ticks", {symbols[0]: {"price": 100, "stamp": minute + 10}}, 14)
+        page.wait_for_timeout(100)
+        assert "25,013.00" in page.inner_text("#signalsNow")
         page.screenshot(path=folder / "live.png")
         with page.expect_download() as output:
             page.click("#snapshot")
@@ -184,11 +264,22 @@ with sync_playwright() as p:
         page.select_option("#signalFilter", symbols[1])
         assert page.locator(".signalNow b").all_inner_texts() == ["Down"]
         page.select_option("#signalFilter", "")
-        state["stale"] = True
+        push(
+            "heartbeat", {"feed": "Waiting for exchange ticks", "marketOpen": True}, 25
+        )
         page.wait_for_selector(".signalNow b", state="detached")
         assert "fresh tick" in page.inner_text("#signalsNow")
-        state["stale"] = False
+        assert "25,013.00" in page.inner_text("#signalsNow")
+        assert "Stale" in page.inner_text("#signalsNow")
+        sockets[-1].close(code=4000)
+        page.wait_for_selector('#labStatus:has-text("Reconnecting")')
+        page.wait_for_selector(".signalNow b")
+        assert len(sockets) == 2 and watches[-1]["research"]
         page.click("#pauseMonitor")
+        assert "Paused" in page.inner_text("#signalsNow")
+        page.wait_for_timeout(150)
+        assert not watches[-1]["research"]
+        send_prices(14)
         assert "Paused" in page.inner_text("#signalsNow")
         page.click("#pauseMonitor")
         page.wait_for_selector(".signalNow b")
@@ -203,7 +294,7 @@ with sync_playwright() as p:
         page.click("#compute")
         page.wait_for_selector("#signalsNow", state="detached")
         assert page.locator("#snapshot").is_disabled()
-        assert "Connect" in page.inner_text("#labStatus")
+        assert "Reconnect" in page.inner_text("#labStatus")
         assert not errors, errors
         print("Mocked FYERS monitor and journal passed", state)
     except Exception:

@@ -16,7 +16,7 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from . import feed, fyers, orders
+from . import broker_reads, feed, fyers, orders
 from .models import BrokerApp, Grant, Order
 from .security import Refused, audit, digest, limit, sealed, unseal
 
@@ -187,6 +187,7 @@ def handle(request, path):
         "send",
         "cancel",
         "signals",
+        "index-ticks",
     }
     if request.method != ("POST" if write else "GET"):
         raise Refused("Invalid method.", 405)
@@ -205,7 +206,18 @@ def handle(request, path):
         )
         return login(request)
     g = grant_for(request)
+    if path == "index-ticks":
+        if not g:
+            raise Refused("Connect your FYERS account.", 401)
+        if data:
+            raise Refused("Index quotes take no inputs.")
+        from .signals import latest_ticks
+
+        return latest_ticks(g)
     auth = unseal(g.sealed, g.key + g.owner) if g else None
+    if auth:
+        auth["owner"] = g.owner
+        auth["fresh"] = path in ("preview", "send", "cancel")
     if path == "status":
         return {
             "configured": configured(),
@@ -272,6 +284,12 @@ def handle(request, path):
 def api(request, path):
     try:
         return JsonResponse(handle(request, path))
+    except broker_reads.Throttled as e:
+        return JsonResponse(
+            {"error": e.message, "retryAfter": e.seconds, "pool": e.pool},
+            status=429,
+            headers={"Retry-After": str(e.seconds)},
+        )
     except Refused as e:
         return JsonResponse({"error": e.message}, status=e.status)
     except (json.JSONDecodeError, UnicodeError):

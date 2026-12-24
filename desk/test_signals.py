@@ -30,6 +30,13 @@ class IndexMonitor(TestCase):
         self.clock = self.enterContext(
             patch.object(fyers, "now", return_value=self.start)
         )
+        self.enterContext(patch.dict("desk.broker_reads._budgets", {}, clear=True))
+        self.enterContext(
+            patch(
+                "desk.broker_reads._clock",
+                side_effect=lambda: self.clock.return_value.timestamp(),
+            )
+        )
         self.fills = []
         self.missing = set()
         self.read = self.enterContext(
@@ -83,6 +90,28 @@ class IndexMonitor(TestCase):
         self.assertNotIn("dummy-for", response.content.decode())
         return response.json()
 
+    def test_report_recovers_after_history_and_book_rate_limits(self):
+        self.read.side_effect = [
+            Mock(status_code=429, headers={"Retry-After": "7"}),
+            Mock(status_code=429, headers={}),
+        ]
+        first = self.poll()
+        self.assertEqual(first["retry"], {"data": 7, "account": 5})
+        self.assertEqual(first["calls"], [])
+        self.assertTrue(all(i["tick"] for i in first["indices"]))
+        self.assertIn("rate limited", first["trades"]["error"])
+        self.clock.return_value += timedelta(seconds=4)
+        self.assertEqual(self.poll()["retry"], {"data": 3, "account": 1})
+        self.assertEqual(self.read.call_count, 2)
+        self.read.side_effect = self.broker
+        self.clock.return_value += timedelta(seconds=3)
+        recovered = self.poll()
+        self.assertEqual(recovered["retry"], {})
+        self.assertFalse(recovered["trades"]["error"])
+        self.assertEqual(len(recovered["calls"]), 2)
+        self.assertEqual(self.read.call_count, 5)
+        self.assertFalse(Order.objects.exists())
+
     def test_forward_only_once_and_score(self):
         first = self.poll()
         self.assertEqual([i["samples"] for i in first["indices"]], [80, 80])
@@ -135,6 +164,41 @@ class IndexMonitor(TestCase):
         self.assertFalse(result["marketOpen"])
         self.stream.assert_not_called()
         self.assertFalse(result["calls"])
+        self.assertFalse(Order.objects.exists())
+
+    def test_one_second_marks_do_not_request_data_or_log_decisions(self):
+        self.client.get("/")
+        self.assertEqual(self.post(self.client, "index-ticks", {}).status_code, 401)
+        self.assertEqual(
+            self.post(self.user, "index-ticks", {"side": 1}).status_code, 400
+        )
+        other = self.connect("other-user")
+        marks = {}
+        stream = SimpleNamespace(
+            ticks=marks, expires=self.minute + 3600, stopped=Mock(is_set=lambda: False)
+        )
+        with patch.dict(feed._FEEDS, {self.grant.key: stream}):
+            for second in range(65):
+                self.clock.return_value = self.start + timedelta(seconds=second)
+                stamp = int(self.clock.return_value.timestamp())
+                marks[fyers.INDEXES[0]] = {"stamp": stamp, "price": 25000 + second}
+                marks[fyers.INDEXES[1]] = {"stamp": stamp - 11, "price": 55000}
+                response = self.post(self.user, "index-ticks", {})
+                self.assertEqual(response.status_code, 200)
+                self.assertLess(len(response.content), 300)
+                self.assertEqual(
+                    response.json()["ticks"],
+                    {fyers.INDEXES[0]: marks[fyers.INDEXES[0]]},
+                )
+            self.assertEqual(self.post(other, "index-ticks", {}).json()["ticks"], {})
+            self.clock.return_value = self.start.replace(hour=16)
+            self.assertFalse(
+                self.post(self.user, "index-ticks", {}).json()["marketOpen"]
+            )
+        self.read.assert_not_called()
+        self.stream.assert_not_called()
+        self.assertFalse(IndexCall.objects.exists())
+        self.assertFalse(ExecutionDay.objects.exists())
         self.assertFalse(Order.objects.exists())
 
     def test_flat_and_miss(self):
@@ -297,6 +361,7 @@ def subscribe(self,symbols,data_type):
             self.On_message({'symbol':symbol,'ltp':price,'exch_feed_time':now+delta})
     self.On_message({'symbol':'NSE:Other','ltp':4,'exch_feed_time':now})
 FyersDataSocket.subscribe=subscribe
+FyersDataSocket.unsubscribe=lambda *a,**kw: None
 FyersDataSocket.connect=FyersDataSocket.on_open
 runpy.run_path(sys.argv[1],run_name='__main__')
 """
@@ -323,6 +388,15 @@ runpy.run_path(sys.argv[1],run_name='__main__')
                 {s: t["price"] for s, t in stream.ticks.items()},
                 dict(zip(fyers.INDEXES, [25123, 25124])),
             )
+            extra = "NSE:TEST-EQ"
+            feed.snapshot(grant, auth, (*fyers.INDEXES, extra))
+            deadline = time.monotonic() + 3
+            while extra not in stream.ticks and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertIn(extra, stream.ticks)
+            feed.snapshot(grant, auth, fyers.INDEXES)
+            self.assertNotIn(extra, stream.ticks)
+            self.assertIs(feed._FEEDS[grant.key], stream)
             feed.disconnect(grant.key)
             stream.process.wait(timeout=5)
             self.assertFalse(stream.reaper.is_alive())

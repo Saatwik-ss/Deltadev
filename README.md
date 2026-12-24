@@ -17,7 +17,7 @@ python manage.py migrate
 python workbench.py terminal
 ```
 
-Open [DeltaDesk](http://127.0.0.1:8896/), select a stock in **Markets**, then open **Research**. The terminal starts in paper mode. The launcher uses port 8896 by default. Direct `manage.py runserver` retains the original 8877 default for origin checks unless you set `DESK_DEV_PORT`. Keep the host and port consistent with the browser URL.
+Open [DeltaDesk](http://127.0.0.1:8896/), select a stock in **Markets**, then open **Research**. The terminal starts in paper mode. Use `python workbench.py terminal` to serve both HTTP and WebSockets through Uvicorn and Django Channels. The launcher uses port 8896 by default. Open the exact loopback host and port shown, since the WebSocket validates the browser origin. Django's built-in WSGI development server cannot handle the live socket.
 
 - **Backtest** compares the selected instrument with NIFTY 50 by default. Select another benchmark, change the strategy or edit the simulated costs, then run the test. Demo prices, dates, volume, open interest, earnings and option quotes are simulated. The demo uses consecutive calendar days. Connected mode requests daily FYERS history and drops today's bar before 15:30 IST. Coverage depends on the instrument and permissions.
 - **Factors & events** shows signal scores, correlations, attribution and regime statistics. Enter events one per line such as `2025-06-10, Dividend`. You can also load calendar rows from the explorer. Review event dates and filter out unrelated companies first.
@@ -37,12 +37,30 @@ python -m venv .venv-feed
 .\.venv\Scripts\python.exe manage.py migrate
 ```
 
-On Linux use `.venv-feed/bin/python` and `.venv/bin/python`. Set `FYERS_FEED_PYTHON` to an absolute executable path for a custom feed environment. Use one threaded web process per deployment to share a feed across requests. A separate worker process opens the [FYERS data socket](https://fyers.in/api-docs/v3/api/websockets/data-socket/overview/) for each connected grant. Multiple web processes can subscribe more than once. The database still enforces one decision per account, index and minute.
+On Linux use `.venv-feed/bin/python` and `.venv/bin/python`. Set `FYERS_FEED_PYTHON` to an absolute executable path for a custom feed environment. The [FYERS data socket](https://fyers.in/api-docs/v3/api/websockets/data-socket/overview/) runs in an isolated SDK process for each connected grant. The ASGI process forwards ticks over `/ws/terminal`. Tabs sharing a grant reuse its subscription and research calculation. Use one ASGI worker because the feed registry is in memory. Multiple workers or replicas can open duplicate subscriptions.
 
 1. Configure [FYERS authorization](#2-choose-a-fyers-app) on an approved origin. For one owner, use `FYERS_MODE=personal`, `FYERS_OWNER_ID`, `FYERS_CLIENT_ID` and `FYERS_APP_SECRET` in the server environment. Register the exact callback displayed under Settings. Keep secrets out of source control and use stable, separate `DJANGO_SECRET_KEY` and `BROKER_ENCRYPTION_KEY` values for continuity across restarts. Development defaults generate new keys on restart.
 2. Keep `LIVE_TRADING=disabled`. Use **Connect FYERS** and sign in through FYERS. The monitor needs market data, history and permission to read executions. It never arms trading or sends, changes or cancels orders. Missing trade-book access is reported separately from price data. No broker keys go to the Research UI.
-3. Open **Research → Live signals**. Monitoring starts when a signed-in user opens Research. The strip remains available across research tools. The tab requests updates about every three seconds in regular hours and every 30 seconds outside them. Use **Pause monitoring** under Research inputs to pause this tab. Switching terminal views keeps monitoring active. Closing or suspending the tab can interrupt monitoring. The socket stops on logout, expiry or about 75 seconds of inactivity. Missing decisions are never generated retrospectively.
+3. Open **Research → Live signals**. The selected chart and paper positions receive ticks after sign-in. Opening Research also starts index predictions and reconciliation. Quotes and open paper points change as ticks arrive. The server pushes the full ledger about every 15 seconds, more often near a new minute or while waiting for data, and every 30 seconds outside regular hours. **Pause monitoring** pauses research for this tab. Market prices continue streaming for the chart and paper positions. Switching views keeps research active until paused. Closing all tabs stops the research loop. Missing decisions are never generated retrospectively.
 4. Use **CSV** for the displayed forecasts, **Export fills CSV** for today's executions and **Save JSON** for both indices, outcomes, statistics and fills. These files contain private financial records. The monitor shows the most recent 120 decisions across the two indices. Run `python manage.py prune_sessions` daily to purge expired sessions and monitor records older than 30 days. Sign-out removes the grant. Reconnecting the same FYERS account restores its retained monitor history.
+
+#### WebSocket behavior and deployment
+
+- The browser uses one same-origin connection per signed-in tab. The server checks the host, origin, session and grant. Only instrument subscriptions and report refreshes are accepted. FYERS credentials remain server-side. Each tab watches both indices, the selected chart and up to 20 open paper instruments, with a limit of four tabs per grant. A slow tab receives the latest pending mark per symbol. Tick timing depends on FYERS and the network. See [FYERS pricing](https://support.fyers.in/portal/en/kb/articles/does-fyers-charge-any-subscription-fees-for-trading-api) and [subscription limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans).
+- The server rechecks the session and sends a heartbeat every ten seconds. The client reconnects after 25 seconds without a heartbeat, backs off on repeated failures and restores its subscriptions. Index calls are hidden after ten seconds without a fresh mark. Sign-out revokes the stream. The SDK process stops on expiry or after approximately 75 seconds of inactivity. The existing REST snapshots still supply watchlist data, quote details, history, depth, option chains, account records and fallback prices. Manual order checks remain independent.
+- On a hosted service, enable WebSocket upgrades for `/ws/terminal` on the same HTTPS host. Preserve the original host and origin, forward the HTTPS scheme through a trusted proxy and allow idle connections longer than the heartbeat interval. Install the feed environment during build. After migration and static file collection, start the ASGI service with the following command in a POSIX shell.
+
+```sh
+python -m uvicorn desk.asgi:application --host 0.0.0.0 --port "$PORT" --workers 1 --ws websockets-sansio --ws-max-size 4096 --lifespan off --no-access-log
+```
+
+#### FYERS request limits and recovery
+
+- Fresh WebSocket prices drive the selected chart, paper positions, live signals and watchlist. Both indices are always subscribed. Each tab assigns its 21 additional slots to the selected symbol and open paper positions first, then to visible watchlist entries. The market view checks for missing data every five seconds after the previous cycle completes. It batches up to 50 quotes, normally refreshing REST details for streamed symbols every two minutes. With no ticks, the selected quote becomes eligible after 12 seconds and other watchlist quotes after 19 seconds. Depth or the active option chain refreshes about every 15 seconds and chart history about once a minute.
+- One ASGI process shares read budgets across tabs, views and research jobs for each FYERS account. DeltaDesk reserves headroom below the [FYERS Standard plan limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans). Market data allows 4 reads per second, 45 per minute and 4,800 per IST day. Account reads allow 8, 160 and 90,000 respectively. Instrument directories have a separate shared budget. The counters and in-flight requests live in memory and reset on restart. Keep one worker and one replica. Requests from other applications still count toward the broker's own limits.
+- Identical simultaneous reads share one request. Successful snapshots have short lifetimes of 8 seconds for quotes, 12 for depth, 15 for options and 45 for historical bars. One-minute history expires after 8 seconds or at the next decision boundary. Cached quotes retain their original receipt time.
+- On HTTP 429 the affected group waits 5, 10, 20, 40, 80 and then 120 seconds on successive failures, or longer if FYERS specifies a longer wait. Local limits wait for capacity. The banner shows the remaining time. One read tests recovery after broker throttling. Active reads resume automatically. The app never retries order submissions or cancellations, and manual order checks bypass the snapshot cache.
+- During a market data cooldown, last-known prices remain visible with **Stale** labels unless fresh ticks are available. Outside a cooldown a REST quote ages out after 25 seconds. Ticks older than ten seconds cannot drive new signals. Stale prices cannot be used for new paper fills or open paper P&L. Run `python live_check.py` against the demo to exercise the countdown, recovery and live tick handling with simulated data.
 
 #### Live signal and reconciliation methodology
 
@@ -125,7 +143,7 @@ python workbench.py news
 python workbench.py beam
 ```
 
-For local verification run `python manage.py test` and `python openbb_check.py` in development mode. With the separate SDK installed, the Django suite exercises its socket callbacks using a synthetic transport with networking blocked. For browser tests run the demo with live trading disabled, install Playwright in the browser-test environment and run `python browser_check.py`, `python research_check.py` and `python live_check.py` with the same `DESK_DEV_PORT`. These scripts require Chrome. The live check intercepts broker requests and supplies synthetic data. No test requires FYERS credentials.
+For local verification run `python manage.py test` and `python openbb_check.py` in development mode. With the separate SDK installed, the Django suite exercises socket callbacks and subscription changes with a synthetic transport. For browser tests, install Playwright and Chrome, run the demo with live trading disabled, and run `python browser_check.py`, `python research_check.py` and `python live_check.py` with the same `DESK_DEV_PORT`. The live check simulates browser socket messages and disconnects. Run `python socket_check.py` from the Django environment with Playwright installed to exercise a real loopback WebSocket through Chrome, Uvicorn and Channels. It uses a temporary database and synthetic broker data. No test requires FYERS credentials.
 
 ## DeltaDesk on Render
 
@@ -154,7 +172,7 @@ For an approved public app, set `FYERS_MODE=partner`. For a private single-user 
 
 ## 3. Validate account data before trading
 
-Use Connect FYERS. Compare the account suffix and displayed values with FYERS. Search the NSE cash, BSE cash and NSE derivatives directories by name or symbol. Search selects the instrument and adds it to a 20-symbol session watchlist. Only instruments supplied by the FYERS directories are available. Some instruments have no depth or intraday trading permissions. The Nifty and Bank Nifty option chains show nearby strikes and expiries. The market screen requests snapshots every 3.2 seconds after each response and refreshes candle history about once per minute. The displayed receipt time is not a guaranteed last-trade time. This is REST polling and can miss intervening ticks. Quotes can be delayed, stale or unavailable. There is no tick-by-tick streaming guarantee.
+Use Connect FYERS. Compare the account suffix and displayed values with FYERS. Search the NSE cash, BSE cash and NSE derivatives directories by name or symbol. Search selects the instrument and adds it to a 20-symbol session watchlist. Only instruments supplied by the FYERS directories are available. Some instruments have no depth or intraday trading permissions. The Nifty and Bank Nifty option chains show nearby strikes and expiries. See [FYERS request limits and recovery](#fyers-request-limits-and-recovery) for refresh timing. A REST receipt timestamp records when DeltaDesk received the snapshot. Trades may have occurred earlier.
 
 Test separate users in separate browser profiles. Check account views, order status, manual disconnection, expired tokens and permission failures. Paper orders stay in memory and clear on reload. Paper prices exclude fees, slippage, liquidity and margin. If a subscription, throttle or network failure pauses updates, select the instrument again or reconnect.
 
@@ -189,7 +207,8 @@ python -m venv .venv
 $env:DESK_DEV = '1'
 .\.venv\Scripts\python.exe manage.py migrate
 .\.venv\Scripts\python.exe manage.py test
-.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8877 --noreload
+$env:DESK_DEV_PORT = '8877'
+.\.venv\Scripts\python.exe workbench.py terminal
 ```
 
 Open [the local preview](http://127.0.0.1:8877/). The optional `python browser_check.py` smoke test requires Playwright and Chrome in a separate development environment. Development uses SQLite, ephemeral secrets and disabled live orders. Render uses PostgreSQL. The two databases must remain separate.

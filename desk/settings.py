@@ -33,6 +33,7 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"] if DEV else [DOMAIN]
 if os.getenv("RENDER_EXTERNAL_HOSTNAME") and not DEV:
     ALLOWED_HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 ROOT_URLCONF = "desk.urls"
+ASGI_APPLICATION = "desk.asgi.application"
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -42,6 +43,7 @@ INSTALLED_APPS = [
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "desk.files.stream_files",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "desk.security.Boundary",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -61,12 +63,14 @@ DATABASES = (
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "dev.sqlite3",
+            # Serialize the read-modify-write counters shared by HTTP and ASGI.
+            "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 10},
         }
     }
     if DEV
     else {
         "default": dj_database_url.parse(
-            os.environ["DATABASE_URL"], conn_max_age=30, conn_health_checks=True
+            os.environ["DATABASE_URL"], conn_max_age=0, conn_health_checks=True
         )
     }
 )

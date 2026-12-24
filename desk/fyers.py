@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from . import broker_reads
 from .security import Refused
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -50,11 +51,21 @@ def number(x):
 
 
 def call(path, auth=None, params=None, body=None, method=None):
+    verb = method or ("POST" if body is not None else "GET")
+    if verb == "GET" and auth and path != "/api/v3/profile":
+        return broker_reads.read(
+            auth, path, params, lambda: _request(path, auth, params, body, verb), now()
+        )
+    # Do not cache, coalesce or automatically replay login and trading operations.
+    return _request(path, auth, params, body, verb)
+
+
+def _request(path, auth, params, body, method):
     headers = {"version": "3", "Accept": "application/json"}
     if auth:
         headers["Authorization"] = auth["id"] + ":" + auth["token"]
     r = requests.request(
-        method or ("POST" if body is not None else "GET"),
+        method,
         HOST + path,
         headers=headers,
         params=params,
@@ -62,17 +73,20 @@ def call(path, auth=None, params=None, body=None, method=None):
         timeout=(4, 9),
         allow_redirects=False,
     )
-    if r.status_code == 429:
-        raise Refused("Broker rate limit reached. Pause before retrying.", 429)
+    pool = "data" if path.startswith("/data/") else "account"
+    broker_reads.check_response(r, pool)
     if r.status_code in (401, 403):
         raise Refused(
             "FYERS session or permission unavailable. Reconnect to continue.", 401
         )
     data = r.json()
+    broker_reads.check_response(r, pool, data)
     if r.status_code not in (200, 201) or data.get("s") != "ok":
         raise Refused(
             "FYERS could not complete this request. Check permissions and session.", 502
         )
+    if path == "/data/quotes":
+        data["_received"] = now().isoformat()
     return data
 
 
@@ -141,21 +155,27 @@ def parse(raw, segment, day):
         }
 
 
+def _download(segment):
+    response = requests.get(
+        "https://public.fyers.in/sym_details/" + segment + ".csv",
+        timeout=(4, 18),
+        allow_redirects=False,
+    )
+    broker_reads.check_response(response, "directory")
+    response.raise_for_status()
+    return response.content
+
+
 def directory(segment):
     if segment not in SEGMENTS:
         raise Refused("Unsupported market.")
     today = now().date().isoformat()
     with _lock:
         if _directory.get(segment, (None,))[0] != today:
-            response = requests.get(
-                "https://public.fyers.in/sym_details/" + segment + ".csv",
-                timeout=(4, 18),
-                allow_redirects=False,
+            content = broker_reads.read(
+                None, segment, None, lambda: _download(segment), now()
             )
-            response.raise_for_status()
-            rows = {
-                item["symbol"]: item for item in parse(response.content, segment, today)
-            }
+            rows = {item["symbol"]: item for item in parse(content, segment, today)}
             if not rows:
                 raise Refused("Instrument directory unavailable.", 503)
             _directory[segment] = (today, rows)
@@ -291,7 +311,7 @@ def quotes(auth, symbols):
         raise Refused("Choose up to 50 instruments.")
     for s in symbols:
         lookup(s)
-    raw = call("/data/quotes", auth, params={"symbols": ",".join(symbols)})
+    raw = call("/data/quotes", auth, params={"symbols": ",".join(sorted(symbols))})
     values = {}
     for q in raw.get("d", []):
         if q.get("s") != "ok" or q["n"] not in symbols:
@@ -309,7 +329,7 @@ def quotes(auth, symbols):
                 ("volume", "volume"),
             )
         }
-    return {"quotes": values, "received": now().isoformat()}
+    return {"quotes": values, "received": raw.get("_received") or now().isoformat()}
 
 
 def candles(auth, item, frame):
