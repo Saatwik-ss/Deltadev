@@ -16,7 +16,7 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from . import broker_reads, feed, fyers, orders
+from . import broker_reads, feed, fyers, orders, upstox
 from .models import BrokerApp, Grant, Order
 from .security import Refused, audit, digest, limit, sealed, unseal
 
@@ -44,6 +44,11 @@ def grant_for(request):
     if not session:
         return None
     g = Grant.objects.filter(pk=session, expires__gt=timezone.now()).first()
+    if g and g.revision.startswith("u:"):
+        if g.revision == upstox.config()[1]:
+            return g
+        feed.disconnect(session)
+        return None
     if not g or not configured() or g.revision != broker_app()[1]:
         feed.disconnect(session)
         return None
@@ -87,7 +92,7 @@ def setup(request, data):
                 "sealed": sealed({"id": cid, "secret": sec}, "app:" + revision),
             },
         )
-        Grant.objects.all().delete()
+        Grant.objects.exclude(revision__startswith="u:").delete()
     disconnect(request)
     audit.info("owner_app_rotated")
     return {"saved": True}
@@ -100,10 +105,15 @@ def string(data, key, size):
     return value
 
 
-def login(request):
-    if not configured():
+def login(request, use_upstox=False):
+    if use_upstox:
+        app, revision = upstox.config()
+        if not app:
+            raise Refused("Upstox is not configured.", 503)
+    elif not configured():
         raise Refused("FYERS sign-in is not configured on this deployment.", 503)
-    app, revision = broker_app()
+    else:
+        app, revision = broker_app()
     state = secrets.token_urlsafe(32)
     disconnect(request)
     request.session["login"] = [digest("state", state), time.time(), revision]
@@ -113,14 +123,21 @@ def login(request):
         "response_type": "code",
         "state": state,
     }
-    return {"url": fyers.HOST + "/api/v3/generate-authcode?" + urlencode(params)}
+    return {
+        "url": (
+            upstox.LOGIN if use_upstox else fyers.HOST + "/api/v3/generate-authcode"
+        )
+        + "?"
+        + urlencode(params)
+    }
 
 
 @require_GET
 def callback(request):
     pending = request.session.pop("login", None)
     state = request.GET.get("state", "")
-    code = request.GET.get("auth_code", "")
+    use_upstox = bool(pending and pending[2].startswith("u:"))
+    code = request.GET.get("code" if use_upstox else "auth_code", "")
     if (
         not pending
         or not secrets.compare_digest(pending[0], digest("state", state))
@@ -131,23 +148,34 @@ def callback(request):
         return redirect("/?connection=failed")
     try:
         limit("callback", pending[0], 1, 600)
-        app, revision = broker_app()
-        if not configured() or pending[2] != revision:
+        app, revision = upstox.config() if use_upstox else broker_app()
+        if not app or (not use_upstox and not configured()) or pending[2] != revision:
             raise Refused("Configuration changed.")
-        auth, uid = fyers.exchange(app, code)
+        auth, uid = (upstox if use_upstox else fyers).exchange(app, code)
         if (
-            os.getenv("FYERS_MODE") == "personal"
+            not use_upstox
+            and os.getenv("FYERS_MODE") == "personal"
             and uid != os.environ["FYERS_OWNER_ID"]
         ):
             raise Refused("Not the configured account.")
-        owner = digest("owner", uid)
+        owner = digest("upstox-owner" if use_upstox else "owner", uid)
         disconnect(request)
         key = secrets.token_hex(32)
+        expires = timezone.now() + timedelta(hours=8)
+        if use_upstox:
+            now = fyers.now()
+            cutoff = now.replace(hour=3, minute=30, second=0, microsecond=0)
+            expires = min(
+                expires, cutoff if now < cutoff else cutoff + timedelta(days=1)
+            )
+            for old in Grant.objects.filter(owner=owner):
+                feed.disconnect(old.key)
+                old.delete()
         Grant.objects.create(
             key=key,
             owner=owner,
             sealed=sealed({**auth, "suffix": uid[-3:]}, key + owner),
-            expires=timezone.now() + timedelta(hours=8),
+            expires=expires,
             revision=revision,
         )
         request.session["connection"] = key
@@ -204,11 +232,11 @@ def handle(request, path):
         limit(
             "login", request.session.session_key or request.META.get("REMOTE_ADDR"), 6
         )
-        return login(request)
+        return login(request, data.get("broker") == "Upstox")
     g = grant_for(request)
     if path == "index-ticks":
         if not g:
-            raise Refused("Connect your FYERS account.", 401)
+            raise Refused("Connect your broker account.", 401)
         if data:
             raise Refused("Index quotes take no inputs.")
         from .signals import latest_ticks
@@ -218,17 +246,22 @@ def handle(request, path):
     if auth:
         auth["owner"] = g.owner
         auth["fresh"] = path in ("preview", "send", "cancel")
+    broker = upstox if auth and auth.get("provider") == "Upstox" else fyers
+    if broker is upstox and path in ("arm", "preview", "send", "cancel"):
+        raise Refused("Upstox is read-only.", 403)
     if path == "status":
         return {
             "configured": configured(),
+            "upstox": bool(upstox.config()[0]),
+            "broker": "Upstox" if broker is upstox else "FYERS",
             "connected": bool(g),
             "journalScope": digest("journal", g.key) if g else "demo",
             "suffix": auth["suffix"] if g else "",
-            "policy": orders.policy() if g else None,
+            "policy": orders.policy() if g and broker is fyers else None,
             "armedUntil": g.armed_until.isoformat() if g and g.armed_until else None,
         }
     if not g:
-        raise Refused("Connect your FYERS account.", 401)
+        raise Refused("Connect your broker account.", 401)
     if path == "signals":
         if data:
             raise Refused("The index monitor accepts no trading or market inputs.")
@@ -239,23 +272,23 @@ def handle(request, path):
     limit("api", g.owner, 160)
     if path == "instruments":
         scope = data.get("scope", "all")
-        return {"items": fyers.stocks(scope), "scope": scope}
+        return {"items": broker.stocks(scope), "scope": scope}
     if path == "search":
         return {
-            "results": fyers.search(data.get("segment", "NSE_CM"), data.get("q", ""))
+            "results": broker.search(data.get("segment", "NSE_CM"), data.get("q", ""))
         }
     if path == "quote":
-        return fyers.quotes(auth, string(data, "symbols", 2800).split(","))
+        return broker.quotes(auth, string(data, "symbols", 2800).split(","))
     if path == "history":
         return {
-            "bars": fyers.candles(
-                auth, fyers.lookup(data.get("symbol")), data.get("interval")
+            "bars": broker.candles(
+                auth, broker.lookup(data.get("symbol")), data.get("interval")
             )
         }
     if path == "depth":
-        return fyers.depth(auth, fyers.lookup(data.get("symbol")))
+        return broker.depth(auth, broker.lookup(data.get("symbol")))
     if path == "options":
-        return fyers.options(auth, data.get("symbol"), data.get("expiry", ""))
+        return broker.options(auth, data.get("symbol"), data.get("expiry", ""))
     if path in ("orders", "positions", "holdings"):
         own = (
             Order.objects.filter(
@@ -264,7 +297,7 @@ def handle(request, path):
             if path == "orders"
             else []
         )
-        return {"rows": fyers.portfolio(auth, path), "mine": list(own)}
+        return {"rows": broker.portfolio(auth, path), "mine": list(own)}
     if path == "disarm":
         Grant.objects.filter(pk=g.key).update(armed_until=None)
         Order.objects.filter(session=g.key, state="review").delete()

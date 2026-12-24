@@ -11,6 +11,7 @@ const pools = {
   search: "directory",
 }
 const labels = {
+  upstox: "Upstox data",
   data: "Market data",
   account: "Account data",
   directory: "Instruments",
@@ -29,9 +30,7 @@ function draw() {
     else deadlines.delete(pool)
   }
   box.hidden = !names.length
-  box.textContent = names.length
-    ? "FYERS request limit · " + names.join(" · ")
-    : ""
+  box.textContent = names.length ? "Request limit · " + names.join(" · ") : ""
   if (!names.length) {
     clearInterval(ticker)
     ticker = null
@@ -46,7 +45,7 @@ export function cooldown(delays) {
     const old = deadlines.get(pool) || 0
     if (until > old + 750) {
       deadlines.set(pool, until)
-      if (pool === "data") staleBefore = now
+      if (pool === "data" || pool === "upstox") staleBefore = now
       window.dispatchEvent(new CustomEvent("brokerwait", { detail: pool }))
     }
   }
@@ -56,11 +55,16 @@ export function cooldown(delays) {
 }
 
 export function waiting(pool = "data") {
-  return (deadlines.get(pool) || 0) > Date.now()
+  return (
+    (deadlines.get(pool) || 0) > Date.now() ||
+    (pool !== "directory" && (deadlines.get("upstox") || 0) > Date.now())
+  )
 }
 
 export async function brokerRead(path, fetchRead, active = () => true) {
-  const pool = pools[path.split("?")[0]]
+  let pool = pools[path.split("?")[0]]
+  if (pool && pool !== "directory" && document.body.dataset.broker === "Upstox")
+    pool = "upstox"
   if (!pool) return fetchRead()
   let failures = 0
   while (active()) {

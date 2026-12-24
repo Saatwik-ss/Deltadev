@@ -29,6 +29,7 @@ let receivedAt = 0,
   waiting,
   paint,
   liveTicks = {}
+const provider = () => context?.user.broker || "FYERS"
 const lastKnown = new Map()
 function lastPrice(symbol) {
   const tick = lastKnown.get(symbol)
@@ -242,7 +243,7 @@ export function refreshJournal() {
   const scored = report?.indices.reduce((n, i) => n + i.stats.scored, 0) || 0
   const hits = report?.indices.reduce((n, i) => n + i.stats.hits, 0) || 0
   box.innerHTML =
-    '<div class="actions"><button type="button" id="goLive">Index forecasts &amp; FYERS fills</button><span>' +
+    '<div class="actions"><button type="button" id="goLive">Index forecasts &amp; broker fills</button><span>' +
     esc(
       report
         ? hits +
@@ -268,7 +269,11 @@ const filtered = (value) =>
 function renderPrices() {
   const indices = report.indices.filter(filtered)
   $("provenance").textContent =
-    "FYERS · " + clock(report.priceAt ?? report.asOf) + " IST · " + report.feed
+    provider() +
+    " · " +
+    clock(report.priceAt ?? report.asOf) +
+    " IST · " +
+    report.feed
   const blocks = indices.map((index) => {
     const signal = latest(index),
       q = index.tick,
@@ -334,7 +339,7 @@ function renderPrices() {
   })
   $("signalsNow").innerHTML = blocks.join("")
   context.exportLive(
-    { source: "FYERS", ...report },
+    { source: provider(), ...report },
     report.calls.filter(filtered),
   )
 }
@@ -347,14 +352,14 @@ function render() {
     ? "Resume monitoring"
     : "Pause monitoring"
   $("provenance").textContent = report
-    ? "FYERS · " + clock(report.asOf) + " IST · " + report.feed
-    : "FYERS · Read only"
+    ? provider() + " · " + clock(report.asOf) + " IST · " + report.feed
+    : provider() + " · Read only"
   status(
     error ||
       (paused
         ? "Paused. No new predictions from this tab."
         : !report
-          ? "Connecting to FYERS…"
+          ? "Connecting to the broker…"
           : dailyWarning),
     !!error,
   )
@@ -401,7 +406,7 @@ function render() {
       (scored.length > 1
         ? '<h2>Accuracy · recent scored calls</h2><figure id="hitHistory"></figure>'
         : "") +
-      "<h2>Forecasts and paper outcomes</h2><p>Latest 120 decisions across both indices. Targets use completed FYERS candles.</p>" +
+      "<h2>Forecasts and paper outcomes</h2><p>Latest 120 decisions across both indices. Targets use completed broker candles.</p>" +
       grid(
         [
           "Index",
@@ -419,7 +424,9 @@ function render() {
         tableRows,
         true,
       ) +
-      "<h2>FYERS executions · today</h2><p>" +
+      "<h2>" +
+      provider() +
+      " executions · today</h2><p>" +
       esc(book.error || "Read at " + clock(book.asOf) + " IST") +
       (book.skipped
         ? " · " + book.skipped + " incomplete records skipped"
@@ -485,22 +492,22 @@ function render() {
   }
   renderPrices()
   $("fillsExport").disabled = !book.rows.length
-  $("fillsExport").onclick = () => csv("fyers-executions", book.rows)
+  $("fillsExport").onclick = () => csv(provider().toLowerCase()+"-executions", book.rows)
 }
 
 export function showSignals(ctx, exportsFor) {
   changed = 0
   if (!ctx.user.connected) {
-    $("provenance").textContent = "NIFTY 50 · BANK NIFTY · FYERS"
+    $("provenance").textContent = "NIFTY 50 · BANK NIFTY · Live"
     $("compute").disabled = true
     $("inputs").innerHTML =
-      "<p>Connect FYERS to monitor both indices. This view never uses simulated prices.</p>"
+      "<p>Connect a broker to monitor both indices. This view never uses simulated prices.</p>"
     $("output").innerHTML =
-      "<h2>Waiting for FYERS</h2><p>" +
+      "<h2>Waiting for a broker</h2><p>" +
       esc(
-        ctx.user.configured
+        ctx.user.configured || ctx.user.upstox
           ? "Sign in through the terminal to receive exchange ticks and reconcile today’s executions."
-          : "This deployment has no FYERS app configured. Set up the broker connection in the README before signing in.",
+          : "This deployment has no broker app configured. Set up the broker connection in the README before signing in.",
       ) +
       '</p><button id="signalLogin" type="button">Connection settings</button><h2>What the monitor records</h2>' +
       grid(
@@ -525,7 +532,7 @@ export function showSignals(ctx, exportsFor) {
   $("labNotes").innerHTML =
     '<button id="pauseMonitor" type="button">Pause monitoring</button><button id="fillsExport" disabled type="button">Export fills CSV</button>' +
     "<p>One decision per minute from 09:36 to 15:25 IST, after warm-up. Calls below one basis point in magnitude are flat. A stale tick blocks a new call.</p>" +
-    "<p>Prices and open paper points update as FYERS ticks arrive over WebSocket. The recorded forecast stays fixed until settlement. No orders are submitted.</p>" +
+    "<p>Prices and open paper points update as broker ticks arrive over WebSocket. The recorded forecast stays fixed until settlement. No orders are submitted.</p>" +
     "<p>Fill slippage uses the reviewed limit for known DeltaDesk orders. Gross P&amp;L excludes costs and overnight holdings.</p>"
   $("output").innerHTML = '<div id="signalBoard"></div>'
   $("compute").disabled = paused || busy

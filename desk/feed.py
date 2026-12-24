@@ -172,7 +172,10 @@ def listen(key, callback):
 
 
 def snapshot(grant, auth, symbols=None):
-    if not interpreter().is_file():
+    factory = Stream
+    if auth.get("provider") == "Upstox":
+        from .upstox_feed import Stream as factory
+    elif not interpreter().is_file():
         return {}, "Install requirements-feed.txt in .venv-feed to receive index ticks."
     with _LOCK:
         now = time.monotonic()
@@ -183,7 +186,7 @@ def snapshot(grant, auth, symbols=None):
             return {}, "Data socket disconnected. Retrying shortly."
         if grant.key not in _FEEDS:
             try:
-                _FEEDS[grant.key] = Stream(grant, auth, symbols or INDEXES)
+                _FEEDS[grant.key] = factory(grant, auth, symbols or INDEXES)
             except OSError:
                 _RETRY[grant.key] = now + 15
                 return {}, "Cannot start the isolated FYERS data feed."
@@ -220,6 +223,7 @@ def disconnect(key, *, revoked=True):
         stream = _FEEDS.pop(key, None)
         if stream:
             stream.stopped.set()
+            stream.changed.set()
         _RETRY.pop(key, None)
         listener = _LISTENERS.pop(key, None) if revoked else None
     if listener:

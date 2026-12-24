@@ -18,7 +18,10 @@ from .security import Refused
 IST = ZoneInfo("Asia/Kolkata")
 # Reserve headroom for manual activity. Windows are rolling except the IST day.
 LIMITS = {"data": (4, 45, 4800), "account": (8, 160, 90000), "directory": (3, 15, 500)}
+LIMITS["upstox"] = (8, 120, 1800)
 TTL = {
+    "up-contracts": 900,
+    "up-history": 1800,
     "/data/quotes": 8,
     "/data/history": 45,
     "/data/depth": 12,
@@ -78,15 +81,19 @@ class Budget:
         if clock.date() != self.day:
             self.day = clock.date()
             self.count = 0
-        while self.starts and now - self.starts[0] >= 60:
+        while self.starts and now - self.starts[0] >= (
+            1800 if pool == "upstox" else 60
+        ):
             self.starts.popleft()
-        if self.count >= daily:
+        if pool == "upstox" and len(self.starts) >= daily:
+            self.until = self.starts[0] + 1800
+        elif pool != "upstox" and self.count >= daily:
             midnight = clock.replace(
                 hour=0, minute=0, second=0, microsecond=0
             ) + timedelta(days=1)
             self.until = now + (midnight - clock).total_seconds()
-        elif len(self.starts) >= minute:
-            self.until = self.starts[0] + 60
+        elif len(self.starts) >= minute and self.starts[-minute] + 60 > now:
+            self.until = self.starts[-minute] + 60
         elif len(self.starts) >= second:
             self.until = self.starts[-second] + 1
         if self.until > now:
@@ -129,6 +136,8 @@ def read(auth, path, params, fetch, clock):
         if path.startswith("/data/")
         else "account"
     )
+    if auth and auth.get("provider") == "Upstox":
+        pool = "upstox"
     identity = "public" if auth is None else owner(auth)
     fresh = auth and auth.get("fresh")
     ttl = 0 if fresh else TTL.get(path, 0)

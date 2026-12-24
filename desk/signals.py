@@ -10,7 +10,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
 
-from . import broker_reads, feed, fyers
+from . import broker_reads, feed, fyers, upstox
 from .models import ExecutionDay, Grant, IndexCall, Order
 from .security import Refused, sealed, unseal
 
@@ -49,17 +49,21 @@ def latest_ticks(grant):
 def minute_bars(auth, symbol, now):
     """The history timestamp is the bar start. Exclude partial, off-session and dirty rows."""
     day = now.date()
-    response = fyers.call(
-        "/data/history",
-        auth,
-        params={
-            "symbol": symbol,
-            "resolution": "1",
-            "date_format": "1",
-            "range_from": str(day - timedelta(days=MAX_HISTORY)),
-            "range_to": str(day),
-            "cont_flag": "1",
-        },
+    response = (
+        {"candles": upstox.history(auth, symbol, "1", MAX_HISTORY)}
+        if auth.get("provider") == "Upstox"
+        else fyers.call(
+            "/data/history",
+            auth,
+            params={
+                "symbol": symbol,
+                "resolution": "1",
+                "date_format": "1",
+                "range_from": str(day - timedelta(days=MAX_HISTORY)),
+                "range_to": str(day),
+                "cont_flag": "1",
+            },
+        )
     )
     bars = {}
     for item in response["candles"]:
@@ -231,8 +235,11 @@ def parse_time(value):
 
 def executions(auth, owner, day):
     """Deduplicate exchange fills. Keep personal identifiers and order IDs out of exports."""
-    result = fyers.call("/api/v3/tradebook", auth)
-    book = result["tradeBook"]
+    book = (
+        upstox.trades(auth)
+        if auth.get("provider") == "Upstox"
+        else fyers.call("/api/v3/tradebook", auth)["tradeBook"]
+    )
     if not isinstance(book, list):
         raise TypeError("Invalid trade book")
     limits = {
@@ -304,7 +311,11 @@ def match_fills(fills, calls):
         if qty:
             lots[key].append([side, qty, fill["price"]])
         linked = None
-        match = re.fullmatch(r"NSE:(BANKNIFTY|NIFTY)\d[A-Z0-9.]*(?:FUT|CE|PE)", s)
+        # Upstox may put the expiry after the option type or futures label.
+        match = re.fullmatch(
+            r"NSE:(BANKNIFTY|NIFTY)(?:\d[A-Z0-9.]*(?:FUT|CE|PE)|(?:\d+(?:\.\d+)?(?:CE|PE)|FUT)\d{1,2}[A-Z]{3}\d{2,4})",
+            s,
+        )
         if match:
             index = fyers.INDEXES[int(match[1] == "BANKNIFTY")]
             t = fill["time"]
@@ -340,7 +351,7 @@ def trade_book(grant, auth, now):
         try:
             data = executions(auth, grant.owner, day)
             if not Grant.objects.filter(pk=grant.pk, expires__gt=fyers.now()).exists():
-                raise Refused("Reconnect to FYERS.", 401)
+                raise Refused("Reconnect to your broker.", 401)
             saved, _ = ExecutionDay.objects.update_or_create(
                 owner=grant.owner,
                 day=day,
@@ -353,8 +364,8 @@ def trade_book(grant, auth, now):
         except (Refused, KeyError, ValueError, TypeError, OSError):
             cache.set(key + "-error", True, due)
     if cache.get(key + "-error"):
-        error = "Trade book unavailable. Check FYERS permissions. Last successful fills retained."
-        if "account" in broker_reads.delays(auth):
+        error = "Trade book unavailable. Check broker permissions. Last successful fills retained."
+        if {"account", "upstox"} & broker_reads.delays(auth).keys():
             error = "Trade book rate limited. Retaining the last successful fills."
     data = unseal(saved.sealed, context) if saved else {"rows": [], "skipped": 0}
     return {**data, "error": error, "asOf": saved.fetched if saved else None}
@@ -398,7 +409,7 @@ def refresh(grant, auth, symbol, moment):
         return {
             "minute": minute,
             "estimate": None,
-            "error": "Waiting for FYERS history",
+            "error": "Waiting for broker history",
         }
     except (
         Refused,
@@ -434,7 +445,7 @@ def monitor(grant, auth):
     now = fyers.now()
     if not Grant.objects.filter(pk=grant.pk, expires__gt=now).exists():
         feed.disconnect(grant.key)
-        raise Refused("Reconnect to FYERS.", 401)
+        raise Refused("Reconnect to your broker.", 401)
     stamp = int(now.timestamp())
     minute = stamp - stamp % 60
     ticks, connection = (

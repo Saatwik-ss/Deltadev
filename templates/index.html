@@ -10,7 +10,7 @@
 <header><div class="brand"><img width="31" src="{% static 'mark.svg' %}" alt="">DeltaDesk</div>
 <nav><button class="on" data-view="market"><i data-icon="grid"></i>Markets</button><button data-view="research"><i data-icon="fx"></i>Research</button><button data-view="positions"><i data-icon="case"></i>Positions</button><button data-view="orders"><i data-icon="list"></i>Orders</button><button data-view="holdings"><i data-icon="layers"></i>Holdings</button></nav>
 <div class="spacer"></div><button id="mode" class="amber">Demo · Paper</button>
-<button id="connect" class="blue">Connect FYERS</button><button id="settings" title="Account settings" aria-label="Account settings"><i data-icon="settings"></i></button></header>
+<button id="connect" class="blue">Connect broker</button><button id="settings" title="Account settings" aria-label="Account settings"><i data-icon="settings"></i></button></header>
 <div id="alert" role="status" hidden></div>
 <div id="brokerRetry" role="status" hidden></div>
 <main id="market">
@@ -53,7 +53,7 @@
 <section id="ledger" hidden><div class="row pad"><h2 id="ledgerTitle"></h2><div class="spacer"></div><button id="bookMode"></button></div><div id="records"></div></section>
 <footer><span id="feed"></span><div class="spacer"></div><time id="clock"></time></footer>
 <dialog id="dialog"><div class="row pad"><h2 id="title"></h2><div class="spacer"></div><button aria-label="Close" id="close"><i data-icon="close"></i></button></div><div id="body"></div><p role="alert" id="error"></p></dialog>
-<template id="account"><p id="detailsText"></p><button class="blue wide" id="authBtn"></button><button class="wide" id="toggle"></button>
+<template id="account"><p id="detailsText"></p><label id="brokerChoice">Broker<select id="brokerSelect"><option>FYERS</option><option>Upstox</option></select></label><button class="blue wide" id="authBtn"></button><button class="wide" id="toggle"></button>
 {% if setup %}<details><summary>Owner · FYERS application keys</summary><p>Owner-only setup. Use your registered app and the exact callback below. Saving signs out all connected accounts.</p><code>{{ callback }}</code>
 <form id="setup" autocomplete="off">
 <label>Owner username<input name="username" required></label>

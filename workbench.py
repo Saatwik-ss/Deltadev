@@ -99,7 +99,7 @@ def main():
     else:
         # A child analytics service never needs the terminal's broker or database credentials.
         for name in list(env):
-            if name.startswith("FYERS_") or name in {
+            if name.startswith(("FYERS_", "UPSTOX_")) or name in {
                 "DATABASE_URL",
                 "BROKER_ENCRYPTION_KEY",
                 "DJANGO_SECRET_KEY",

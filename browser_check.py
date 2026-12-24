@@ -36,6 +36,11 @@ with sync_playwright() as p:
     page.click("#close")
     page.click("#settings")
     assert page.is_disabled("#toggle")
+    page.select_option("#brokerSelect", "Upstox")
+    assert page.inner_text("#authBtn") == "Continue to Upstox"
+    assert "Upstox" in page.inner_text("#detailsText")
+    page.select_option("#brokerSelect", "FYERS")
+    assert page.inner_text("#authBtn") == "Continue to FYERS"
     page.click("#close")
     for width in [1120, 920, 390, 360]:
         page.set_viewport_size({"width": width, "height": 860})

@@ -38,7 +38,7 @@ export function recordFill(fill, user, reference) {
   const sign = fill.buy ? 1 : -1
   const row = {
     kind: "Paper",
-    source: user.connected ? "FYERS" : "Simulation",
+    source: user.connected ? user.broker || "FYERS" : "Simulation",
     symbol: fill.id,
     recorded: new Date().toISOString(),
     direction: sign > 0 ? "Up" : "Down",
@@ -134,7 +134,7 @@ export async function reconcileDaily(ctx) {
     today = now.slice(0, 10)
   const due = (r) =>
     r.kind === "Prediction" &&
-    r.source === "FYERS" &&
+    r.source === (user.broker || "FYERS") &&
     r.actual == null &&
     r.asOf < today
   const symbols = [

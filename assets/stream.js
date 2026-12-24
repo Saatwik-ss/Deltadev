@@ -107,7 +107,7 @@ function expired() {
   clearTimeout(retry)
   notify({
     type: "expired",
-    message: "FYERS session ended. Reconnect to continue.",
+    message: "Broker session ended. Reconnect to continue.",
   })
 }
 

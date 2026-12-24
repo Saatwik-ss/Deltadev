@@ -10,7 +10,7 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
 from django.contrib.sessions.backends.db import SessionStore
 
-from . import broker_reads, feed, fyers, signals
+from . import broker_reads, feed, fyers, signals, upstox
 from .security import Refused, audit, digest, limit, unseal
 from .views import grant_for
 
@@ -28,13 +28,13 @@ def authorized(session_key):
     return grant_for(SimpleNamespace(session=SessionStore(session_key=session_key)))
 
 
-def validate_symbols(symbols):
+def validate_symbols(symbols, broker=fyers):
     result = set(fyers.INDEXES)
     for symbol in symbols:
         if symbol in result:
             continue
         try:
-            result.add(fyers.lookup(symbol)["symbol"])
+            result.add(broker.lookup(symbol)["symbol"])
         except (Refused, OSError, KeyError, ValueError):
             # A delisted contract must not interrupt the index subscription.
             continue
@@ -318,7 +318,11 @@ class TerminalSocket(AsyncWebsocketConsumer):
         if message["scope"] != digest("journal", self.grant.key):
             await self.close(4401)
             return
-        symbols = await asyncio.to_thread(validate_symbols, message["symbols"])
+        symbols = await asyncio.to_thread(
+            validate_symbols,
+            message["symbols"],
+            upstox if self.grant.revision.startswith("u:") else fyers,
+        )
         key = self.grant.key
         # A client can wait after the upgrade or while a directory loads.
         current = await authorized(self.session_key)

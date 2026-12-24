@@ -78,7 +78,7 @@ const source = () =>
     ? "Imported"
     : simulated()
       ? "Simulation"
-      : "FYERS"
+      : ctx.user.broker || "FYERS"
 const defaultSettings = {
   strategy: "ridge",
   weights: Object.fromEntries(factors.map((f) => [f, 1])),
@@ -165,7 +165,7 @@ export function openLab(context) {
   )
   $("nativeSource").textContent = simulated()
     ? "Terminal · simulation"
-    : "Terminal · FYERS"
+    : "Terminal · " + (ctx.user.broker || "FYERS")
   if (source() !== "Imported") universe(ctx.selected.symbol)
   $("exportWatch").onclick = () =>
     csv(
@@ -177,7 +177,7 @@ export function openLab(context) {
         kind: s.kind,
         price: ctx.displayQuote(s.symbol)?.price,
         stale: !!ctx.displayQuote(s.symbol)?.stale,
-        source: simulated() ? "Simulation" : "FYERS",
+        source: simulated() ? "Simulation" : ctx.user.broker || "FYERS",
       })),
     )
   switchTool(tool)
@@ -384,7 +384,7 @@ function switchTool(next) {
     return
   } else {
     $("labNotes").innerHTML =
-      "<p>Saved in this tab across reloads. Connected monitoring checks daily FYERS forecasts every five minutes. You can also rerun a study or reconcile manually. Export before closing the tab.</p>"
+      "<p>Saved in this tab across reloads. Connected monitoring checks daily broker forecasts every five minutes. You can also rerun a study or reconcile manually. Export before closing the tab.</p>"
   }
   if (strategy || next === "portfolio") inputHelp()
   run()
@@ -404,7 +404,7 @@ function load(file) {
   )
     throw Error("Choose a price CSV or a saved strategy or portfolio snapshot.")
   imported = data.series
-  provenance = ["Simulation", "FYERS"].find(
+  provenance = ["Simulation", "Upstox", "FYERS"].find(
     (s) => file.origin === s || file.origin === "Imported · " + s,
   )
   $("labSource").value = "import"
@@ -495,7 +495,7 @@ async function run() {
       tool === "options"
         ? simulated()
           ? "Simulation"
-          : "FYERS"
+          : ctx.user.broker || "FYERS"
         : source() === "Imported" && provenance
           ? "Imported · " + provenance
           : source()

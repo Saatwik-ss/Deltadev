@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+provider = os.getenv("DESK_TEST_BROKER", "FYERS")
+pool = "upstox" if provider == "Upstox" else "data"
 folder = Path(__file__).parent / ".cache"
 folder.mkdir(exist_ok=True)
 symbols = ["NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX"]
@@ -140,6 +142,8 @@ def route(r):
     if req.method == "GET" and name == "status":
         body = {
             "connected": True,
+            "broker": provider,
+            "upstox": provider == "Upstox",
             "configured": True,
             "journalScope": "fixture",
             "suffix": "123",
@@ -177,7 +181,7 @@ def route(r):
         if state["history"] == 1:
             r.fulfill(
                 status=429,
-                json={"pool": "data", "retryAfter": 2, "error": "Rate limited"},
+                json={"pool": pool, "retryAfter": 2, "error": "Rate limited"},
             )
             return
         body = {
@@ -203,10 +207,12 @@ with sync_playwright() as p:
     page.set_default_timeout(9000)
     page.route("**/api/**", route)
     page.route_web_socket("**/ws/terminal", connect)
-    page.add_init_script("""sessionStorage.setItem("dd-journal-1-fixture",JSON.stringify([
+    page.add_init_script(
+        """sessionStorage.setItem("dd-journal-1-fixture",JSON.stringify([
         {kind:"Prediction",source:"FYERS",recorded:"2026-01-10T10:20:00Z",asOf:"2026-01-10",symbol:"NSE:NIFTY50-INDEX",strategy:"ridge",direction:"Up",costs:{tax:1,broker:1,slip:1}},
         {kind:"Prediction",source:"Imported",recorded:"2026-01-10T10:20:00Z",asOf:"2026-01-10",symbol:"NSE:NIFTY50-INDEX",strategy:"ridge",direction:"Up",costs:{tax:1,broker:1,slip:1}}
-    ]))""")
+    ]))""".replace("FYERS", provider)
+    )
     try:
         page.goto(f"http://127.0.0.1:{os.getenv('DESK_DEV_PORT', '8896')}/")
         page.wait_for_selector('#brokerRetry:has-text("retries in")')
@@ -225,9 +231,10 @@ with sync_playwright() as p:
         send_prices(6)
         page.wait_for_selector('#spot:has-text("25,006.00")')
         assert "WebSocket" in page.inner_text("#feed")
+        assert provider in page.inner_text("#feed")
         push(
             "heartbeat",
-            {"marketOpen": True, "feed": "Streaming", "retry": {"data": 1}},
+            {"marketOpen": True, "feed": "Streaming", "retry": {pool: 1}},
             6,
         )
         page.wait_for_selector("#brokerRetry")
@@ -257,7 +264,8 @@ with sync_playwright() as p:
         page.screenshot(path=folder / "live.png")
         with page.expect_download() as output:
             page.click("#snapshot")
-        assert len(json.loads(output.value.path().read_text())["calls"]) == 8
+        report = json.loads(output.value.path().read_text())
+        assert len(report["calls"]) == 8 and report["source"] == provider
         with page.expect_download() as output:
             page.click("#fillsExport")
         assert "NSE:NIFTY26JAN25000CE" in output.value.path().read_text()
@@ -296,7 +304,7 @@ with sync_playwright() as p:
         assert page.locator("#snapshot").is_disabled()
         assert "Reconnect" in page.inner_text("#labStatus")
         assert not errors, errors
-        print("Mocked FYERS monitor and journal passed", state)
+        print(provider, "simulated monitor and journal passed", state)
     except Exception:
         print(errors, page.inner_text("body")[:1200])
         raise

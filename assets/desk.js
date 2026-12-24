@@ -71,6 +71,7 @@ let user = {},
   busy = false
 const ROW_H = 60
 const OVERSCAN = 8
+const provider = () => user.broker || "FYERS"
 const connected = () => user.connected === true
 const live = () =>
   connected() && armed && Date.parse(user.armedUntil) > Date.now()
@@ -94,7 +95,9 @@ async function request(path, data) {
   const res = await fetch("/api/" + path, options)
   const isJSON = res.headers.get("content-type")?.includes("application/json")
   if (!isJSON && res.status !== 429)
-    throw Error("Server unavailable. Check FYERS before repeating an order.")
+    throw Error(
+      "Server unavailable. Check your broker before repeating an order.",
+    )
   const json = isJSON ? await res.json() : { error: "Request limit reached." }
   if (!res.ok) {
     const error = Error(json.error || "Request failed.")
@@ -138,8 +141,8 @@ function controls() {
       : "Demo · Paper"
   $("mode").classList.toggle("live", live())
   $("connect").textContent = connected()
-    ? "FYERS · •" + user.suffix
-    : "Connect FYERS"
+    ? provider() + " · •" + user.suffix
+    : "Connect broker"
   $("orderMode").textContent = live() ? "LIVE" : "PAPER"
   $("orderMode").classList.toggle("live", live())
   $("limit").disabled = !live()
@@ -150,7 +153,7 @@ function controls() {
       ? "Indices are view only. Choose a stock, future or option to trade."
       : live()
         ? "Real FYERS intraday order. Value excludes margin and fees."
-        : "Simulated fill. No orders are sent to FYERS."
+        : "Simulated fill. No broker order is sent."
 }
 async function lock() {
   armed = false
@@ -164,16 +167,47 @@ async function lock() {
   }
 }
 function settings() {
-  modal(connected() ? "FYERS account" : "Connect FYERS", $("account").innerHTML)
-  $("detailsText").textContent = connected()
-    ? "Connected to FYERS •" +
-      user.suffix +
-      ". Orders and positions come from this account. Disconnect to remove this session."
-    : user.configured
-      ? "Authorize your account on FYERS. Your broker password and PIN remain with FYERS."
-      : "This deployment is in demo mode. The site owner must configure an approved FYERS app before sign-in. All displayed demo prices are simulated."
-  $("authBtn").disabled = !connected() && !user.configured
-  $("authBtn").textContent = connected() ? "Disconnect" : "Continue to FYERS"
+  modal(
+    connected() ? provider() + " account" : "Connect broker",
+    $("account").innerHTML,
+  )
+  const select = $("brokerSelect")
+  $("brokerChoice").hidden = connected()
+  select.value = connected()
+    ? provider()
+    : user.upstox && !user.configured
+      ? "Upstox"
+      : "FYERS"
+  function describe() {
+    const up = select.value === "Upstox"
+    const available = up ? user.upstox : user.configured
+    $("detailsText").textContent = connected()
+      ? "Connected to " +
+        provider() +
+        " •" +
+        user.suffix +
+        ". " +
+        (up ? "Read-only access and paper trading. " : "") +
+        "Disconnect to switch brokers."
+      : available
+        ? "Sign in on " +
+          select.value +
+          ". " +
+          (up
+            ? "Live data, research and account reads only. Orders stay simulated."
+            : "Your password and PIN stay with FYERS.")
+        : up
+          ? "Set UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET and UPSTOX_OWNER_ID on the server. Register " +
+            location.origin +
+            "/oauth/callback in your Upstox app."
+          : "Configure a FYERS app on the server to sign in."
+    $("authBtn").disabled = !connected() && !available
+    $("authBtn").textContent = connected()
+      ? "Disconnect"
+      : "Continue to " + select.value
+  }
+  select.onchange = describe
+  describe()
   $("authBtn").onclick = async () => {
     try {
       if (connected()) {
@@ -181,7 +215,7 @@ function settings() {
         location.replace("/")
         return
       }
-      const r = await api("login", {})
+      const r = await api("login", { broker: select.value })
       location.assign(r.url)
     } catch (e) {
       issue(e)
@@ -577,7 +611,7 @@ function search() {
     '<div class="row"><select id="segment" aria-label="Exchange"><option value="NSE_CM">NSE</option><option value="BSE_CM">BSE</option><option value="NSE_FO">NSE F&O</option></select><input id="query" maxlength="60" placeholder="Name or symbol" autocomplete="off"></div><p>' +
       (connected()
         ? "Choose a symbol to add to your session watchlist."
-        : "Demo samples only. Connect to search the full FYERS directory.") +
+        : "Demo samples only. Connect to search the full broker directory.") +
       '</p><div id="results"></div>',
   )
   const box = $("results")
@@ -808,12 +842,12 @@ function drawMarks(redrawChart = false) {
     const q = streamed(selected.symbol)
     if (q) {
       $("feed").textContent =
-        "FYERS · WebSocket · Exchange " + ist(q.stamp * 1000) + " IST"
+        provider() + " · WebSocket · Exchange " + ist(q.stamp * 1000) + " IST"
       if (chartDirty) chart({ bars, daily: bars }, frame)
       chartDirty = false
     } else if ($("feed").textContent.includes("WebSocket")) {
       $("feed").textContent =
-        "FYERS · Waiting for a fresh tick · REST snapshots"
+        provider() + " · Waiting for a fresh tick · REST snapshots"
     }
   })
 }
@@ -925,7 +959,8 @@ function applyQuotesPayload(q, requested) {
   received = quotedAt[selected.symbol]
   if (!streamed(selected.symbol))
     $("feed").textContent =
-      "FYERS · Received " +
+      provider() +
+      " · Received " +
       ist(q.received) +
       " IST · REST quotes" +
       (prices[selected.symbol] ? "" : " · Selected quote unavailable")
@@ -1317,7 +1352,7 @@ function navigate(next) {
   else {
     $("ledgerTitle").textContent = view[0].toUpperCase() + view.slice(1)
     $("bookMode").hidden = !connected() || view === "holdings"
-    $("bookMode").textContent = account ? "Show paper" : "Show FYERS"
+    $("bookMode").textContent = account ? "Show paper" : "Show " + provider()
   }
   restart()
 }
@@ -1325,7 +1360,8 @@ async function ledger(id) {
   const orders = view === "orders",
     remote = connected() && (account || view === "holdings")
   if (!remote && view === "holdings") {
-    $("records").innerHTML = "<p>Connect FYERS to view your own holdings.</p>"
+    $("records").innerHTML =
+      "<p>Connect a broker to view your own holdings.</p>"
     return
   }
   const result = remote ? await api(view, undefined, () => id === cycle) : null
@@ -1378,7 +1414,8 @@ async function ledger(id) {
   $("records").innerHTML =
     "<p>" +
     (remote
-      ? "FYERS account •" +
+      ? provider() +
+        " account •" +
         safe(user.suffix) +
         '<span id="accountStale" class="stalePrice"' +
         (waiting("account") ? "" : " hidden") +
@@ -1413,9 +1450,9 @@ $("bookMode").onclick = () => {
   navigate(view)
 }
 window.addEventListener("brokerwait", ({ detail }) => {
-  if (detail === "account" && $("accountStale"))
+  if ((detail === "account" || detail === "upstox") && $("accountStale"))
     $("accountStale").hidden = false
-  if (detail === "data") {
+  if (detail === "data" || detail === "upstox") {
     if (panelAt) $("panelStale").hidden = false
     if (armed && !busy) lock()
     drawMarks()
@@ -1444,6 +1481,7 @@ setInterval(() => {
 async function boot() {
   try {
     user = await api("status")
+    document.body.dataset.broker = provider()
     if (user.connected) {
       if (user.armedUntil) await api("disarm", {})
       account = true
@@ -1464,7 +1502,7 @@ async function boot() {
     if (filtered.length) choose(filtered[0])
     if (location.search.includes("connection=failed"))
       notice(
-        "FYERS authorization failed. Check your app settings and try again.",
+        "Broker authorization failed. Check your app settings and try again.",
       )
     history.replaceState(null, "", "/")
   } catch (e) {
