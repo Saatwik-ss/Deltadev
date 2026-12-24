@@ -26,18 +26,22 @@ class UpstoxSession(TestCase):
         self.enterContext(
             patch.dict(
                 "os.environ",
-                UPSTOX_CLIENT_ID="sample",
-                UPSTOX_CLIENT_SECRET="secret",
-                UPSTOX_OWNER_ID="test123",
+                UPSTOX_CLIENT_ID=' "sample-key-7464"\n',
+                UPSTOX_CLIENT_SECRET=' "secret"\n',
+                UPSTOX_OWNER_ID=' "test123"\n',
                 FYERS_MODE="off",
             )
         )
         c = self.client
-        c.get("/")
+        page = c.get("/")
+        self.assertContains(page, "7464")
+        self.assertNotContains(page, "sample-key")
         self.assertTrue(c.get("/api/status").json()["upstox"])
         target = urlsplit(self.post(c, "login", {"broker": "Upstox"}).json()["url"])
         self.assertEqual(target.hostname, "api.upstox.com")
         args = parse_qs(target.query)
+        self.assertEqual(args["client_id"], ["sample-key-7464"])
+        self.assertContains(page, 'value="' + args["redirect_uri"][0] + '"')
         with patch(
             "requests.post",
             return_value=Mock(
@@ -54,6 +58,10 @@ class UpstoxSession(TestCase):
         self.assertEqual(
             exchange.call_args.kwargs["data"]["redirect_uri"], args["redirect_uri"][0]
         )
+        self.assertEqual(exchange.call_args.kwargs["data"]["client_secret"], "secret")
+        self.assertEqual(
+            exchange.call_args.kwargs["headers"]["Accept"], "application/json"
+        )
         c.get("/")
         status = c.get("/api/status").json()
         self.assertTrue(status["connected"])
@@ -66,6 +74,43 @@ class UpstoxSession(TestCase):
             )
         self.post(c, "logout", {})
         self.assertFalse(c.get("/api/status").json()["connected"])
+
+    def test_exchange_logs_safe_reason_without_secrets(self):
+        app = {"id": "key-id", "secret": "top-secret", "owner": "OWNER1"}
+        with (
+            patch(
+                "requests.post",
+                return_value=Mock(
+                    status_code=401,
+                    json=lambda: {
+                        "errors": [{"errorCode": "UDAPI100068", "message": "top-secret"}]
+                    },
+                ),
+            ),
+            self.assertLogs("desk.audit", level="WARNING") as logs,
+        ):
+            with self.assertRaises(upstox.Refused):
+                upstox.exchange(app, "auth-code")
+        output = "\n".join(logs.output)
+        self.assertIn("upstox_token_denied status=401 code=UDAPI100068", output)
+        self.assertNotIn("top-secret", output)
+        self.assertNotIn("auth-code", output)
+        with (
+            patch(
+                "requests.post",
+                return_value=Mock(
+                    status_code=200,
+                    json=lambda: {"user_id": "OTHER", "access_token": "tok-secret"},
+                ),
+            ),
+            self.assertLogs("desk.audit", level="WARNING") as logs,
+        ):
+            with self.assertRaises(upstox.Refused):
+                upstox.exchange(app, "auth-code")
+        output = "\n".join(logs.output)
+        self.assertIn("upstox_owner_mismatch", output)
+        self.assertNotIn("OTHER", output)
+        self.assertNotIn("tok-secret", output)
 
 
 class UpstoxReads(SimpleTestCase):

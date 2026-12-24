@@ -53,7 +53,13 @@
 <section id="ledger" hidden><div class="row pad"><h2 id="ledgerTitle"></h2><div class="spacer"></div><button id="bookMode"></button></div><div id="records"></div></section>
 <footer><span id="feed"></span><div class="spacer"></div><time id="clock"></time></footer>
 <dialog id="dialog"><div class="row pad"><h2 id="title"></h2><div class="spacer"></div><button aria-label="Close" id="close"><i data-icon="close"></i></button></div><div id="body"></div><p role="alert" id="error"></p></dialog>
-<template id="account"><p id="detailsText"></p><label id="brokerChoice">Broker<select id="brokerSelect"><option>FYERS</option><option>Upstox</option></select></label><button class="blue wide" id="authBtn"></button><button class="wide" id="toggle"></button>
+<template id="account"><p id="detailsText"></p><label id="brokerChoice">Broker<select id="brokerSelect"><option>FYERS</option><option>Upstox</option></select></label>
+<div id="upstoxSetup" hidden>
+{% if upstox_key_end %}<p>Configured Upstox API key ends in <strong>{{ upstox_key_end }}</strong>.</p>{% endif %}
+<label>Redirect URL for this Upstox app<input id="upstoxCallback" readonly value="{{ callback }}"></label>
+<button type="button" id="copyCallback" class="wide">Copy redirect URL</button>
+</div>
+<button class="blue wide" id="authBtn"></button><button class="wide" id="toggle"></button>
 {% if setup %}<details><summary>Owner · FYERS application keys</summary><p>Owner-only setup. Use your registered app and the exact callback below. Saving signs out all connected accounts.</p><code>{{ callback }}</code>
 <form id="setup" autocomplete="off">
 <label>Owner username<input name="username" required></label>

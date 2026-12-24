@@ -3,6 +3,7 @@
 import gzip
 import json
 import os
+import re
 import threading
 from datetime import datetime, timedelta
 from urllib.parse import quote
@@ -11,7 +12,7 @@ import requests
 from django.conf import settings
 
 from . import broker_reads, fyers
-from .security import Refused, digest
+from .security import Refused, audit, digest
 
 HOST = "https://api.upstox.com"
 LOGIN = HOST + "/v2/login/authorization/dialog"
@@ -27,7 +28,8 @@ _catalog = {}
 
 def config():
     cid, secret, owner = (
-        os.getenv("UPSTOX_" + k, "") for k in ("CLIENT_ID", "CLIENT_SECRET", "OWNER_ID")
+        os.getenv("UPSTOX_" + k, "").strip().strip('"\'').strip()
+        for k in ("CLIENT_ID", "CLIENT_SECRET", "OWNER_ID")
     )
     if not (cid and secret and owner):
         return None, ""
@@ -39,6 +41,7 @@ def config():
 def exchange(app, code):
     r = requests.post(
         HOST + "/v2/login/authorization/token",
+        headers={"Accept": "application/json"},
         data={
             "code": code,
             "client_id": app["id"],
@@ -50,9 +53,26 @@ def exchange(app, code):
         allow_redirects=False,
     )
     if r.status_code != 200:
+        err_code = "unknown"
+        try:
+            errors = r.json().get("errors") or []
+            raw = (
+                (errors[0].get("errorCode") or errors[0].get("error_code") or "")
+                if errors and isinstance(errors[0], dict)
+                else ""
+            )
+            if isinstance(raw, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", raw):
+                err_code = raw
+        except (ValueError, TypeError, AttributeError):
+            pass
+        audit.warning("upstox_token_denied status=%s code=%s", r.status_code, err_code)
         raise Refused("Upstox authorization failed.", 401)
     data = r.json()
-    if data.get("user_id") != app["owner"] or not data.get("access_token"):
+    if not data.get("access_token"):
+        audit.warning("upstox_token_missing")
+        raise Refused("Upstox authorization failed.", 401)
+    if data.get("user_id") != app["owner"]:
+        audit.warning("upstox_owner_mismatch")
         raise Refused("Upstox account mismatch.", 403)
     return {"provider": "Upstox", "token": data["access_token"]}, data["user_id"]
 

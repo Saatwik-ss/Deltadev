@@ -180,20 +180,28 @@ def callback(request):
         )
         request.session["connection"] = key
         audit.info("broker_connected")
-    except Exception:
-        audit.warning("oauth_failed")
+    except Exception as exc:
+        audit.warning(
+            "oauth_failed broker=%s error=%s status=%s",
+            "upstox" if use_upstox else "fyers",
+            type(exc).__name__,
+            getattr(exc, "status", "-"),
+        )
         return redirect("/?connection=failed")
     return redirect("/")
 
 
 @require_GET
 def home(request):
+    app, _ = upstox.config()
+    client = app["id"] if app else ""
     return render(
         request,
         "index.html",
         {
             "setup": bool(os.getenv("OWNER_TOTP_SECRET")),
             "callback": settings.ORIGIN + "/oauth/callback",
+            "upstox_key_end": client[-4:] if len(client) >= 8 else "",
         },
     )
 

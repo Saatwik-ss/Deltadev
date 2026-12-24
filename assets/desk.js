@@ -172,6 +172,16 @@ function settings() {
     $("account").innerHTML,
   )
   const select = $("brokerSelect")
+  $("copyCallback").onclick = async () => {
+    const field = $("upstoxCallback")
+    field.select()
+    try {
+      await navigator.clipboard.writeText(field.value)
+      $("copyCallback").textContent = "Copied"
+    } catch {
+      $("copyCallback").textContent = "URL selected · press Ctrl+C"
+    }
+  }
   $("brokerChoice").hidden = connected()
   select.value = connected()
     ? provider()
@@ -180,6 +190,7 @@ function settings() {
       : "FYERS"
   function describe() {
     const up = select.value === "Upstox"
+    $("upstoxSetup").hidden = !up || connected()
     const available = up ? user.upstox : user.configured
     $("detailsText").textContent = connected()
       ? "Connected to " +
@@ -197,9 +208,7 @@ function settings() {
             ? "Live data, research and account reads only. Orders stay simulated."
             : "Your password and PIN stay with FYERS.")
         : up
-          ? "Set UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET and UPSTOX_OWNER_ID on the server. Register " +
-            location.origin +
-            "/oauth/callback in your Upstox app."
+          ? "Set UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET and UPSTOX_OWNER_ID on the server. Register the redirect URL below in your Upstox app."
           : "Configure a FYERS app on the server to sign in."
     $("authBtn").disabled = !connected() && !available
     $("authBtn").textContent = connected()
