@@ -1,0 +1,32 @@
+:root { color-scheme: dark; font: 16px "Segoe UI", Arial, sans-serif; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  background: #030508;
+  color: #edf1f8;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+main { width: min(100%, 420px); }
+header { display: flex; gap: 10px; align-items: center; font-size: 23px; font-weight: 650; }
+h1 { font-size: clamp(1.38rem, 5vw, 1.8rem); margin: 42px 0 10px; font-weight: 600; }
+p { color: #a2afc2; line-height: 1.6; margin: 0; min-height: 3.2em; }
+.track { margin: 28px 0; height: 3px; background: #1b222e; overflow: hidden; }
+.track::before {
+  content: ""; display: block; height: 100%; width: 34%; background: #2c9bd0;
+  animation: wait 1.6s ease-in-out infinite alternate;
+}
+@keyframes wait { to { transform: translateX(195%); } }
+@media (prefers-reduced-motion: reduce) { .track::before { animation: none; } }
+body[data-state="error"] .track::before { background: #ff7485; animation: none; width: 100%; }
+body[data-state="ready"] .track::before { background: #31d3a2; animation: none; width: 100%; }
+button {
+  font: inherit; font-weight: 600; background: #2c9bd0; color: #030508;
+  border: 0; border-radius: 5px; padding: 11px 20px; cursor: pointer;
+}
+button:hover { background: #68c4f0; }
+button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+a { color: #68c4f0; }
